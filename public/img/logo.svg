@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" role="img" aria-labelledby="title">
+  <title id="title">Lambang Desa Sukamaju</title>
+  <circle cx="48" cy="48" r="45" fill="#174b3d"/>
+  <circle cx="48" cy="48" r="38" fill="none" stroke="#d5dfb8" stroke-width="1.5"/>
+  <path d="M22 62h52M29 59V42l19-13 19 13v17M40 59V47h16v12M35 39h26" fill="none" stroke="#f3edda" stroke-linecap="round" stroke-linejoin="round" stroke-width="3"/>
+  <path d="M48 34v-7m-4 0h8" stroke="#d5dfb8" stroke-linecap="round" stroke-width="2"/>
+  <path d="M26 68h44" stroke="#d5dfb8" stroke-linecap="round" stroke-width="2"/>
+</svg>

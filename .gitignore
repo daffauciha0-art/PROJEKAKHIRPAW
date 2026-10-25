@@ -1,0 +1,12 @@
+.env
+/storage/uploads/*
+/storage/backups/*
+/storage/logs/*
+/storage/cache/*
+!/storage/**/.gitkeep
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log
+*.sql.gz
