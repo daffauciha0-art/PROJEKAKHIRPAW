@@ -1,0 +1,19 @@
+Akun Login Demo Proyek
+======================
+
+Gunakan akun berikut untuk login saat presentasi/demo lokal.
+
+Password untuk semua akun: Demo@12345
+
+Role         Email
+------------ -------------------
+Super Admin  admin@desa.test
+Operator     operator@desa.test
+Pengelola    pengelola@desa.test
+Kepala Desa  kades@desa.test
+Warga        warga1@desa.test
+
+Catatan:
+- Akun dibuat oleh `php bin/seed.php`.
+- Untuk lingkungan lokal/demo saja. Jangan gunakan kredensial ini di produksi.
+- Passphrase tanda tangan Kepala Desa tidak dicantumkan karena bukan kredensial login.

@@ -35,19 +35,12 @@ try {
         if ($check->fetchColumn()) {
             continue;
         }
-        $pdo->beginTransaction();
-        try {
-            foreach (array_filter(array_map('trim', explode(';', (string) file_get_contents($migration)))) as $statement) {
-                $pdo->exec($statement);
-            }
-            $insert = $pdo->prepare('INSERT INTO schema_migrations (nama_file, dijalankan_at) VALUES (:name, NOW())');
-            $insert->execute(['name' => $name]);
-            $pdo->commit();
-            echo "Migrasi diterapkan: {$name}\n";
-        } catch (Throwable $exception) {
-            $pdo->rollBack();
-            throw $exception;
+        foreach (array_filter(array_map('trim', explode(';', (string) file_get_contents($migration)))) as $statement) {
+            $pdo->exec($statement);
         }
+        $insert = $pdo->prepare('INSERT INTO schema_migrations (nama_file, dijalankan_at) VALUES (:name, NOW())');
+        $insert->execute(['name' => $name]);
+        echo "Migrasi diterapkan: {$name}\n";
     }
 } catch (Throwable $exception) {
     fwrite(STDERR, 'Migrasi gagal: ' . $exception->getMessage() . "\n");

@@ -60,7 +60,7 @@ try {
         $updateHead->execute(['person' => $kadesPersonId, 'kk' => $kadesKkId]);
 
         $findRole = $pdo->prepare('SELECT id FROM roles WHERE kode = :kode');
-        $insertUser = $pdo->prepare('INSERT INTO users (role_id, penduduk_id, nik, email, nama, password_hash, status, email_verified_at, ttd_passphrase_hash) VALUES (:role_id, :person_id, :nik, :email, :nama, :password_hash, :status, NOW(), :ttd_hash) ON DUPLICATE KEY UPDATE nama = VALUES(nama)');
+        $insertUser = $pdo->prepare('INSERT INTO users (role_id, penduduk_id, nik, email, nama, password_hash, status, email_verified_at, ttd_passphrase_hash) VALUES (:role_id, :person_id, :nik, :email, :nama, :password_hash, :status, NOW(), :ttd_hash) ON DUPLICATE KEY UPDATE nama = VALUES(nama), password_hash = VALUES(password_hash), status = VALUES(status), email_verified_at = VALUES(email_verified_at)');
         $demoUsers = [
             ['super_admin', null, null, 'admin@desa.test', 'Admin Desa', null],
             ['operator_surat', null, null, 'operator@desa.test', 'Operator Surat', null],

@@ -27,7 +27,19 @@ function interface_rows(string $interfaceId, string $query): array
     return [];
 }
 
-function render_interface_screen(array $interface, array $catalog, ?array $user): string
+function interface_role_profile(string $role): array
+{
+    return match ($role) {
+        'warga' => ['class' => 'warga', 'title' => 'Ruang Layanan Warga', 'authority' => 'Pemohon layanan', 'scope' => 'Data dan pengajuan milik akun Anda', 'nav' => 'LAYANAN SAYA'],
+        'operator_surat' => ['class' => 'operator', 'title' => 'Meja Layanan Surat', 'authority' => 'Petugas administrasi', 'scope' => 'Verifikasi berkas dan siapkan draft surat', 'nav' => 'OPERASIONAL SURAT'],
+        'pengelola_bansos' => ['class' => 'pengelola', 'title' => 'Pusat Pengelolaan Bansos', 'authority' => 'Verifikator program', 'scope' => 'Validasi, survey, penilaian, dan penyaluran', 'nav' => 'SIKLUS BANTUAN'],
+        'kepala_desa' => ['class' => 'kades', 'title' => 'Ruang Keputusan Desa', 'authority' => 'Kepala Desa · approver', 'scope' => 'Persetujuan final, tanda tangan, dan pengawasan', 'nav' => 'KEPUTUSAN & PENGAWASAN'],
+        'super_admin' => ['class' => 'admin', 'title' => 'Konsol Administrasi Sistem', 'authority' => 'Super Admin · administrator sistem', 'scope' => 'Data master, pengguna, konfigurasi, dan audit', 'nav' => 'KONTROL SISTEM'],
+        default => ['class' => 'public', 'title' => 'Portal Desa Sukamaju', 'authority' => 'Informasi publik', 'scope' => 'Informasi layanan desa', 'nav' => 'MENU'],
+    };
+}
+
+function interface_view_page(array $interface, array $catalog, ?array $user, string $body): string
 {
     foreach ($catalog as $interfaceId => &$catalogItem) {
         $catalogItem['id'] = $interfaceId;
@@ -36,73 +48,116 @@ function render_interface_screen(array $interface, array $catalog, ?array $user)
     $id = (string) $interface['id'];
     $module = (string) $interface['module'];
     $role = (string) ($user['role_kode'] ?? 'publik');
-    $path = (string) $interface['path'];
-    $query = trim((string) Request::query('q', ''));
+    $profile = interface_role_profile($role);
     $nav = '';
     foreach ($catalog as $item) {
         if (($item['module'] ?? '') === $module && ($item['role'] ?? null) !== null && ($item['role'] ?? null) !== 'any') {
             $nav .= '<a class="workspace-nav__item' . (($item['id'] ?? '') === $id ? ' is-active' : '') . '" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="nav-glyph">' . e(substr((string) $item['id'], -1)) . '</span><span>' . e((string) $item['title']) . '</span></a>';
         }
     }
-    $content = '<header class="workspace-topline"><div><span class="eyebrow">DESA SUKAMAJU <span class="crumb-separator">/</span> ' . e(strtoupper($module)) . ' <span class="crumb-separator">/</span> ' . e($id) . '</span><h1>' . e((string) $interface['title']) . '</h1><p>' . e((string) $interface['description']) . '</p></div><div class="topline-actions"><span class="user-avatar">' . e(strtoupper(substr((string) ($user['nama'] ?? 'S'), 0, 1))) . '</span><span class="user-name">' . e((string) ($user['nama'] ?? 'Pengunjung')) . '<small>' . e(str_replace('_', ' ', $role)) . '</small></span></div></header>';
-    $content .= '<div class="interface-notice"><span aria-hidden="true">i</span><span>Layar ' . e($id) . ' · Data live tersedia pada master penduduk, pengguna, wilayah, dan audit. Transaksi domain lain memerlukan tabel workflow terkait.</span></div>';
-    $kind = (string) $interface['kind'];
-    if ($kind === 'dashboard') {
-        $content .= '<div class="metric-grid"><article class="metric-card metric-card--navy"><div class="metric-card__head">Dalam proses</div><strong>12</strong><small>Permohonan aktif</small></article><article class="metric-card"><div class="metric-card__head">Menunggu tindakan</div><strong>08</strong><small>Perlu ditinjau</small></article><article class="metric-card"><div class="metric-card__head">Selesai bulan ini</div><strong>36</strong><small>Angka demo</small></article><article class="metric-card metric-card--accent"><div class="metric-card__head">Layanan aktif</div><strong>06</strong><small>Program dan surat</small></article></div><section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">AKSES CEPAT</span><h3>Menu kerja</h3></div></div><div class="interface-links">';
-        foreach ($catalog as $item) {
-            if (($item['module'] ?? '') === $module && ($item['kind'] ?? '') !== 'dashboard') {
-                $content .= '<a class="interface-link" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="interface-link__id">' . e((string) $item['id']) . '</span><span><b>' . e((string) $item['title']) . '</b><small>' . e((string) $item['description']) . '</small></span><span aria-hidden="true">→</span></a>';
-            }
-        }
-        $content .= '</div></section>';
-    } elseif (in_array($kind, ['list', 'catalog', 'report', 'import', 'permissions', 'map', 'backup'], true)) {
-        $rows = interface_rows($id, $query);
-        $content .= '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DAFTAR & RINGKASAN</span><h3>' . e((string) $interface['title']) . '</h3></div><span class="record-count">' . count($rows) . ' baris</span></div><form class="table-toolbar" method="get" action="' . e(url(ltrim($path, '/'))) . '"><label class="field"><span class="sr-only">Cari data</span><input name="q" value="' . e($query) . '" placeholder="Cari nama, kode, atau status"></label><button class="button button--secondary" type="submit">Cari</button>';
-        if ($id === 'A6.2') $content .= '<a class="button button--primary" href="' . e(url('admin/penduduk/buat')) . '">Tambah penduduk</a>';
-        $content .= '</form>';
-        if ($rows !== []) {
-            $columns = array_keys($rows[0]);
-            $content .= '<div class="table-scroll"><table class="data-table"><thead><tr>';
-            foreach ($columns as $column) $content .= '<th>' . e(str_replace('_', ' ', ucfirst((string) $column))) . '</th>';
-            $content .= '</tr></thead><tbody>';
-            foreach ($rows as $row) {
-                $content .= '<tr>';
-                foreach ($columns as $column) {
-                    $value = (string) ($row[$column] ?? '');
-                    if ($column === 'nik' && $role !== 'super_admin') $value = substr($value, 0, 4) . '********' . substr($value, -4);
-                    $content .= '<td>' . e($value) . '</td>';
-                }
-                $content .= '</tr>';
-            }
-            $content .= '</tbody></table></div>';
-        } else {
-            $content .= '<div class="empty-state"><span class="empty-state__icon">⌕</span><b>Belum ada data untuk ditampilkan</b><p>Data akan muncul setelah transaksi tercatat atau filter diubah.</p></div>';
-        }
-        $content .= '</section>';
-    } elseif (in_array($kind, ['form', 'files', 'scoring', 'template', 'signature'], true)) {
-        $content .= '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">FORMULIR LAYANAN</span><h3>Lengkapi informasi</h3></div></div><form class="interface-form" method="post" action="' . e(url(ltrim($path, '/'))) . '">' . csrf_field();
-        $fields = match ($kind) {
-            'files' => [['Berkas persyaratan', 'file'], ['Catatan pengajuan', 'textarea']],
-            'scoring' => [['Hasil penilaian', 'select'], ['Catatan penilai', 'textarea']],
-            'template' => [['Nama template', 'text'], ['Isi template surat', 'textarea']],
-            'signature' => [['Passphrase TTD', 'password'], ['Pernyataan persetujuan', 'checkbox']],
-            default => [['Nama / judul', 'text'], ['Keterangan', 'textarea'], ['Status', 'select']],
-        };
-        foreach ($fields as $index => [$label, $type]) {
-            $fieldName = 'field_' . $index;
-            $content .= '<label class="field"><span>' . e($label) . '</span>';
-            if ($type === 'textarea') $content .= '<textarea name="' . e($fieldName) . '" rows="4"></textarea>';
-            elseif ($type === 'select') $content .= '<select name="' . e($fieldName) . '"><option value="">Pilih status</option><option>Dalam proses</option><option>Selesai</option></select>';
-            elseif ($type === 'checkbox') $content .= '<input type="checkbox" name="' . e($fieldName) . '" value="1">';
-            else $content .= '<input type="' . e($type) . '" name="' . e($fieldName) . '"' . ($type === 'file' ? ' accept="image/jpeg,image/png,application/pdf"' : '') . '>';
-            $content .= '</label>';
-        }
-        $content .= '<p class="form-note">Layar ' . e($id) . ' menampilkan struktur form; aksi simpan hanya aktif setelah workflow domain terkait tersedia.</p><button class="button button--primary" type="submit" disabled>Simpan belum tersedia</button></form></section>';
-    } elseif (in_array($kind, ['detail', 'document'], true)) {
-        $content .= '<section class="data-panel interface-panel detail-surface"><div class="empty-state"><span class="empty-state__icon">▤</span><b>Pilih data untuk melihat rincian</b><p>Detail akan muncul setelah transaksi tersedia.</p></div></section>';
-    } else {
-        $content .= '<section class="data-panel interface-panel"><div class="empty-state"><b>Konten informasi</b><p>' . e((string) $interface['description']) . '</p></div></section>';
+    $content = '<header class="workspace-topline"><div><span class="eyebrow">DESA SUKAMAJU <span class="crumb-separator">/</span> ' . e(strtoupper($module)) . ' <span class="crumb-separator">/</span> ' . e($id) . '</span><h1>' . e((string) $interface['title']) . '</h1><p>' . e((string) $interface['description']) . '</p></div><div class="topline-actions"><span class="user-avatar">' . e(strtoupper(substr((string) ($user['nama'] ?? 'S'), 0, 1))) . '</span><span class="user-name">' . e((string) ($user['nama'] ?? 'Pengunjung')) . '<small>' . e($profile['authority']) . '</small></span><span class="role-chip">' . e(strtoupper($profile['class'])) . '</span></div></header>';
+    $content .= '<div class="interface-notice"><span aria-hidden="true">i</span><span>' . e((string) ($interface['notice'] ?? 'Data yang tampil mengikuti akses akun dan ketersediaan transaksi pada modul ini.')) . '</span></div>' . $body;
+    if (!$user) {
+        return '<div class="public-main interface-public"><a class="back-link" href="' . e(url()) . '">← Kembali ke beranda</a>' . $content . '</div>';
     }
-    if (!$user) return '<div class="public-main interface-public"><a class="back-link" href="' . e(url()) . '">← Kembali ke beranda</a>' . $content . '</div>';
-    return '<div class="workspace"><aside class="workspace-sidebar"><a class="brand brand--sidebar" href="' . e(url()) . '"><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><span><b>SUKAMAJU</b><small>PORTAL DIGITAL</small></span></a><div class="sidebar-caption">MENU MODUL</div><nav class="workspace-nav">' . $nav . '</nav><div class="sidebar-bottom"><a class="workspace-nav__item" href="' . e(url('bantuan')) . '">Pusat bantuan</a><form method="post" action="' . e(url('logout')) . '">' . csrf_field() . '<button class="logout-button" type="submit">↪ Keluar dari akun</button></form><div class="sidebar-version">Portal Desa Sukamaju <span>v1.0</span></div></div></aside><main class="workspace-main"><header class="mobile-topbar"><button type="button" class="menu-toggle" aria-expanded="false" aria-label="Buka menu">☰</button><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><b>SUKAMAJU</b></header><div class="workspace-content">' . $content . '</div></main></div>';
+    return '<div class="workspace role--' . e($profile['class']) . '"><aside class="workspace-sidebar"><a class="brand brand--sidebar" href="' . e(url()) . '"><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><span><b>SUKAMAJU</b><small>' . e(strtoupper($profile['class'])) . ' PORTAL</small></span></a><section class="authority-card"><span class="authority-card__mark">' . e(strtoupper(substr($profile['class'], 0, 1))) . '</span><span class="authority-card__copy"><b>' . e($profile['authority']) . '</b><small>' . e($profile['scope']) . '</small></span></section><div class="sidebar-caption">' . e($profile['nav']) . '</div><nav class="workspace-nav">' . $nav . '</nav><div class="sidebar-bottom"><a class="workspace-nav__item" href="' . e(url('bantuan')) . '">Pusat bantuan</a><form method="post" action="' . e(url('logout')) . '">' . csrf_field() . '<button class="logout-button" type="submit">↪ Keluar dari akun</button></form><div class="sidebar-version">Portal Desa Sukamaju <span>v1.0</span></div></div></aside><main class="workspace-main"><header class="mobile-topbar"><button type="button" class="menu-toggle" aria-expanded="false" aria-label="Buka menu">☰</button><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><b>SUKAMAJU</b><span class="mobile-role">' . e(strtoupper($profile['class'])) . '</span></header><div class="workspace-content">' . $content . '</div></main></div>';
+}
+
+function interface_view_dashboard(array $interface, array $catalog, array $metrics): string
+{
+    $prefix = substr((string) $interface['id'], 0, 2);
+    $role = match ($prefix) {'A1' => 'warga', 'A3' => 'operator_surat', 'A4' => 'pengelola_bansos', 'A5' => 'kepala_desa', 'A6' => 'super_admin', default => 'warga'};
+    $profile = interface_role_profile($role);
+    $focus = match ($role) {
+        'warga' => ['LANGKAH ANDA', 'Pantau progres layanan pribadi', 'Lanjutkan pengajuan yang sedang berjalan atau pilih layanan baru.'],
+        'operator_surat' => ['ANTREAN PETUGAS', 'Dahulukan verifikasi surat', 'Periksa kelengkapan, catat keputusan, lalu siapkan draft untuk persetujuan.'],
+        'pengelola_bansos' => ['SIKLUS PROGRAM', 'Jaga proses bantuan tetap tertib', 'Verifikasi pendaftar, jadwalkan survey, dan finalisasi penilaian sesuai kriteria.'],
+        'kepala_desa' => ['MEJA KEPUTUSAN', 'Tinjau sebelum menyetujui', 'Periksa integritas dokumen dan ringkasan dampak sebelum persetujuan final.'],
+        default => ['KESEHATAN SISTEM', 'Kelola data dan akses dengan akuntabel', 'Periksa perubahan master, aktivitas audit, dan konfigurasi layanan.'],
+    };
+    $body = '<section class="role-focus"><div class="role-focus__index">' . e(strtoupper(substr($profile['class'], 0, 2))) . '</div><div><span class="eyebrow">' . e($focus[0]) . '</span><h2>' . e($focus[1]) . '</h2><p>' . e($focus[2]) . '</p></div><span class="role-focus__scope">' . e($profile['authority']) . '</span></section><div class="metric-grid">';
+    foreach ($metrics as $index => [$label, $value, $hint]) {
+        $body .= '<article class="metric-card' . ($index === 0 ? ' metric-card--role' : '') . '"><div class="metric-card__head">' . e($label) . '</div><strong>' . e($value) . '</strong><small>' . e($hint) . '</small></article>';
+    }
+    $body .= '</div><section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">MODUL</span><h3>Akses kerja</h3></div></div><div class="interface-links">';
+    foreach ($catalog as $id => $item) {
+        if (substr((string) $id, 0, 2) === substr((string) $interface['id'], 0, 2) && ($item['kind'] ?? '') !== 'dashboard') {
+            $body .= '<a class="interface-link" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="interface-link__id">' . e((string) $id) . '</span><span><b>' . e((string) $item['title']) . '</b><small>' . e((string) $item['description']) . '</small></span><span aria-hidden="true">→</span></a>';
+        }
+    }
+    return $body . '</div></section>';
+}
+
+function interface_view_table(array $interface, array $rows, string $query = '', string $emptyMessage = 'Belum ada data untuk ditampilkan'): string
+{
+    $path = (string) $interface['path'];
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DATA MODUL</span><h3>' . e((string) $interface['title']) . '</h3></div><span class="record-count">' . count($rows) . ' baris</span></div><form class="table-toolbar" method="get" action="' . e(url(ltrim($path, '/'))) . '"><label class="field"><span class="sr-only">Cari data</span><input name="q" value="' . e($query) . '" placeholder="Cari data"></label><button class="button button--secondary" type="submit">Cari</button>';
+    if (($interface['id'] ?? '') === 'A6.2') {
+        $body .= '<a class="button button--primary" href="' . e(url('admin/penduduk/buat')) . '">Tambah penduduk</a>';
+    }
+    $body .= '</form>';
+    if ($rows === []) {
+        return $body . '<div class="empty-state"><span class="empty-state__icon">⌕</span><b>' . e($emptyMessage) . '</b><p>Data akan muncul setelah transaksi tercatat atau filter diubah.</p></div></section>';
+    }
+    $columns = array_keys($rows[0]);
+    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr>';
+    foreach ($columns as $column) {
+        $body .= '<th>' . e(str_replace('_', ' ', ucfirst((string) $column))) . '</th>';
+    }
+    $body .= '</tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $body .= '<tr>';
+        foreach ($columns as $column) {
+            $value = (string) ($row[$column] ?? '');
+            if ($column === 'nik' && (($interface['role'] ?? '') !== 'super_admin')) {
+                $value = substr($value, 0, 4) . '********' . substr($value, -4);
+            }
+            $body .= '<td>' . e($value) . '</td>';
+        }
+        $body .= '</tr>';
+    }
+    return $body . '</tbody></table></div></section>';
+}
+
+function interface_view_form(array $interface, array $fields, string $note): string
+{
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">FORMULIR</span><h3>' . e((string) $interface['title']) . '</h3></div></div><form class="interface-form" method="post" action="' . e(url(ltrim((string) $interface['path'], '/'))) . '">' . csrf_field();
+    foreach ($fields as $field) {
+        [$name, $label, $type] = $field;
+        $body .= '<label class="field"><span>' . e($label) . '</span>';
+        if ($type === 'textarea') {
+            $body .= '<textarea name="' . e($name) . '" rows="4"></textarea>';
+        } elseif ($type === 'select') {
+            $body .= '<select name="' . e($name) . '"><option value="">Pilih opsi</option>';
+            foreach (($field[3] ?? []) as $option) {
+                $body .= '<option value="' . e($option) . '">' . e($option) . '</option>';
+            }
+            $body .= '</select>';
+        } else {
+            $body .= '<input type="' . e($type) . '" name="' . e($name) . '"' . ($type === 'file' ? ' accept="image/jpeg,image/png,application/pdf"' : '') . '>';
+        }
+        $body .= '</label>';
+    }
+    return $body . '<p class="form-note">' . e($note) . '</p><button class="button button--primary" type="submit" disabled>Aksi belum tersedia</button></form></section>';
+}
+
+function interface_view_detail(array $interface, string $message, array $rows = []): string
+{
+    if ($rows !== []) {
+        return interface_view_table($interface, $rows, trim((string) Request::query('q', '')), $message);
+    }
+    return '<section class="data-panel interface-panel detail-surface"><div class="panel-heading"><div><span class="eyebrow">RINCIAN</span><h3>' . e((string) $interface['title']) . '</h3></div></div><div class="empty-state"><span class="empty-state__icon">▤</span><b>' . e($message) . '</b><p>Informasi ditampilkan setelah data terkait tersedia.</p></div></section>';
+}
+
+function render_interface_screen(array $interface, array $catalog, ?array $user): string
+{
+    $id = (string) ($interface['id'] ?? '');
+    if (preg_match('/^A([1-6])\./', $id, $matches) !== 1) {
+        throw new RuntimeException('ID interface tidak valid: ' . $id);
+    }
+    $renderer = require dirname(__DIR__) . '/views/anggota_' . $matches[1] . '.php';
+    if (!is_callable($renderer)) {
+        throw new RuntimeException('Renderer anggota tidak valid untuk ' . $id);
+    }
+    return $renderer($interface, $catalog, $user);
 }

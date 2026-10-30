@@ -2019,7 +2019,7 @@ Agent dan anggota **wajib** mencentang `[x]` saat interface memenuhi Definition 
 
 **Total: 0 / 60 interface** *(centang hanya interface yang memenuhi seluruh Definition of Done; 60 route katalog sudah tersedia, tetapi sebagian masih layar dasar/demo)*
 
-> Catatan implementasi lokal: database `portal_desa` diuji pada MariaDB 10.4.32 XAMPP untuk development; spesifikasi minimum README tetap MariaDB 10.6+. Akun demo memakai `Demo@12345` dan passphrase TTD `Kades@TTD2026`; jangan gunakan kredensial tersebut di produksi. Workflow transaksi surat/bansos, skema domain lengkap, RBAC permission granular, QR/TTD, backup, dan sebagian aksi CRUD masih perlu diselesaikan sebelum acceptance 60/60.
+> Catatan implementasi lokal: database `portal_desa` diuji pada MariaDB 10.4.32 XAMPP untuk development; spesifikasi minimum README tetap MariaDB 10.6+. Akun demo memakai `Demo@12345` dan passphrase TTD `Kades@TTD2026`; jangan gunakan kredensial tersebut di produksi. Skema tabel domain surat, bansos, RBAC permission, tanda tangan, penomoran, LPJ, FAQ, dan backup ditambahkan melalui migrasi `database/migrations/20261030_0000_a6_domain_layanan.sql`. Workflow transaksi, implementasi UI per anggota, QR/TTD, backup, dan sebagian aksi CRUD tetap perlu diselesaikan sebelum acceptance 60/60.
 
 ---
 
