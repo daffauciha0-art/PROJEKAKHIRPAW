@@ -1,3 +1,6 @@
+-- Migrasi milik Anggota 6 — bagian administratif A6.1-A6.10 dan data pendukung lintas modul.
+-- Berkas ini menambah atau menyesuaikan domain data layanan portal secara inkremental.
+
 CREATE TABLE IF NOT EXISTS permissions (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   kode VARCHAR(60) NOT NULL,

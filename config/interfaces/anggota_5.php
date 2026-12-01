@@ -1,4 +1,5 @@
 <?php
+// Anggota 5 — katalog interface A5.1 sampai A5.10: dashboard Kepala Desa dan persetujuan final.
 declare(strict_types=1);
 
 return [

@@ -1,4 +1,5 @@
 <?php
+// Anggota 6 — katalog interface A6.1 sampai A6.10: administrasi penduduk, pengguna, sistem, dan audit.
 declare(strict_types=1);
 
 return [

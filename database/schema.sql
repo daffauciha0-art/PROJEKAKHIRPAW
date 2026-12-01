@@ -1,6 +1,10 @@
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS=0;
 
+-- Anggota 6 mengerjakan fondasi database dan administrasi sistem A6.1-A6.10.
+-- Skema juga menjadi data dasar untuk layanan Anggota 1-A5 beserta seluruh 60 interface.
+-- Berkas ini mendefinisikan tabel inti, relasi, indeks, dan batasan data portal.
+
 CREATE TABLE IF NOT EXISTS roles (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   kode VARCHAR(30) NOT NULL,

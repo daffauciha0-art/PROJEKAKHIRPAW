@@ -1,4 +1,6 @@
 <?php
+// Anggota 6 (A6.1-A6.10): infrastruktur data bersama untuk akses database seluruh modul.
+// Bagian ini menyediakan koneksi PDO, query aman, dan transaksi bersarang.
 declare(strict_types=1);
 
 namespace App\Core;
@@ -7,11 +9,13 @@ use PDO;
 use PDOException;
 use PDOStatement;
 
+// Anggota 6: mengelola koneksi dan transaksi database pusat portal.
 final class Database
 {
     private static ?PDO $connection = null;
     private static int $transactionDepth = 0;
 
+    // Anggota 6: membuat atau mengembalikan satu koneksi PDO bersama berdasarkan konfigurasi .env.
     public static function connection(): PDO
     {
         if (self::$connection instanceof PDO) {
@@ -34,6 +38,7 @@ final class Database
         return self::$connection;
     }
 
+    // Anggota 6: menyiapkan dan menjalankan kueri SQL dengan parameter terikat.
     public static function query(string $sql, array $params = []): PDOStatement
     {
         $statement = self::connection()->prepare($sql);
@@ -41,17 +46,20 @@ final class Database
         return $statement;
     }
 
+    // Anggota 6: mengambil satu baris hasil kueri SQL sebagai array asosiatif.
     public static function fetch(string $sql, array $params = []): ?array
     {
         $row = self::query($sql, $params)->fetch();
         return is_array($row) ? $row : null;
     }
 
+    // Anggota 6: mengambil semua baris hasil kueri SQL sebagai array dari array asosiatif.
     public static function fetchAll(string $sql, array $params = []): array
     {
         return self::query($sql, $params)->fetchAll();
     }
 
+    // Anggota 6: menjalankan blok kode dalam transaksi, mendukung penyimpanan dan pengembalian.
     public static function transaction(callable $callback): mixed
     {
         $pdo = self::connection();

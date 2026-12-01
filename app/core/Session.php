@@ -1,8 +1,10 @@
 <?php
+// Infrastruktur bersama seluruh anggota — khususnya Anggota 1 (A1.2-A1.8) untuk sesi login dan flash message.
 declare(strict_types=1);
 
 namespace App\Core;
 
+// Mengelola sesi pengguna, pesan sekali tampil, dan regenerasi ID sesi.
 final class Session
 {
     public static function start(): void

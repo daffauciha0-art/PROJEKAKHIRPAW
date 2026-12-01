@@ -1,5 +1,7 @@
 'use strict';
 
+// Anggota 1 (A1.1-A1.10) dan seluruh modul workspace:
+// JavaScript vanilla ini menangani perilaku menu responsif serta navigasi sidebar tanpa inline script.
 document.addEventListener('DOMContentLoaded', () => {
     const workspace = document.querySelector('.workspace');
     const menuToggle = document.querySelector('.menu-toggle');

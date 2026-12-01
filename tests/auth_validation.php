@@ -1,4 +1,6 @@
 <?php
+// Anggota 1 — interface A1.2 sampai A1.5 dan A1.8.
+// Tes ini memverifikasi validasi NIK, KK, email, tanggal lahir, kata sandi, dan berkas registrasi.
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/core/Env.php';

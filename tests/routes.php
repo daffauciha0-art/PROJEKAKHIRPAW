@@ -1,4 +1,6 @@
 <?php
+// Pengujian bersama seluruh anggota (A1-A6) dan kontrol akses lintas lima role.
+// Tes ini memeriksa login role, akses katalog interface, pembatasan 403, dan respons 404.
 declare(strict_types=1);
 
 if (!extension_loaded('curl')) {

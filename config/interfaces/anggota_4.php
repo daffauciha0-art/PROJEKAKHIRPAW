@@ -1,4 +1,5 @@
 <?php
+// Anggota 4 — katalog interface A4.1 sampai A4.10: pengelolaan verifikasi dan penyaluran bansos.
 declare(strict_types=1);
 
 return [

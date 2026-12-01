@@ -1,8 +1,11 @@
 <?php
+// Infrastruktur bersama — Anggota 1 (A1.1-A1.10) sampai Anggota 6 (A6.1-A6.10).
+// Berkas ini membaca pengaturan aplikasi dari file .env tanpa mengubah format nilai.
 declare(strict_types=1);
 
 namespace App\Core;
 
+// Membaca dan menyimpan pasangan konfigurasi kunci-nilai untuk seluruh aplikasi.
 final class Env
 {
     private static array $values = [];

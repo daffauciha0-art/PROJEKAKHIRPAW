@@ -1,11 +1,13 @@
 <?php
+// Anggota 4 mengerjakan interface A4.1 sampai A4.10.
+// Renderer ini menyusun alur pengelolaan program bansos, verifikasi, survey, penilaian, dan penyaluran.
 declare(strict_types=1);
 
 return static function (array $interface, array $catalog, ?array $user): string {
     $id = (string) $interface['id'];
     $query = trim((string) \App\Core\Request::query('q', ''));
     $body = match ($id) {
-        'A4.1' => interface_view_dashboard($interface, $catalog, [['Pendaftar baru', '0', 'Menunggu pemeriksaan berkas'], ['Perlu survey', '0', 'Kunjungan lapangan'], ['Penilaian final', '0', 'Siap dirangking'], ['Program aktif', '0', 'Pendaftaran dibuka']]),
+        'A4.1' => interface_view_dashboard($interface, $catalog, interface_benefit_metrics()),
         'A4.2' => interface_view_table($interface, interface_rows($id, $query), $query, 'Belum ada pendaftar bantuan.'),
         'A4.3' => interface_view_detail($interface, 'Pilih pendaftar untuk meninjau data keluarga dan berkas persyaratan.'),
         'A4.4' => interface_view_form($interface, [['program', 'Program bantuan', 'select', []], ['opsi_kriteria', 'Hasil tiap kriteria', 'textarea'], ['catatan', 'Catatan penilaian', 'textarea']], 'Skor akhir harus dihitung server dari bobot dan pilihan kriteria.'),
@@ -20,3 +22,25 @@ return static function (array $interface, array $catalog, ?array $user): string 
 
     return interface_view_page($interface, $catalog, $user, $body);
 };
+
+function interface_benefit_metrics(): array
+{
+    try {
+        $counts = \App\Core\Database::fetch(
+            "SELECT SUM(p.status IN ('diajukan','verifikasi_berkas')) AS pendaftar_baru, SUM(p.status = 'survey') AS perlu_survey, SUM(p.status = 'penilaian') AS penilaian_final, (SELECT COUNT(*) FROM program_bansos WHERE status = 'dibuka' AND deleted_at IS NULL AND buka_at <= NOW() AND tutup_at >= NOW()) AS program_aktif FROM pendaftaran_bansos p"
+        ) ?? [];
+        return [
+            ['Pendaftar baru', (string) (int) ($counts['pendaftar_baru'] ?? 0), 'Menunggu pemeriksaan berkas'],
+            ['Perlu survey', (string) (int) ($counts['perlu_survey'] ?? 0), 'Kunjungan lapangan'],
+            ['Penilaian final', (string) (int) ($counts['penilaian_final'] ?? 0), 'Siap dirangking'],
+            ['Program aktif', (string) (int) ($counts['program_aktif'] ?? 0), 'Pendaftaran dibuka'],
+        ];
+    } catch (\Throwable) {
+        return [
+            ['Pendaftar baru', '—', 'Data belum dapat dimuat'],
+            ['Perlu survey', '—', 'Data belum dapat dimuat'],
+            ['Penilaian final', '—', 'Data belum dapat dimuat'],
+            ['Program aktif', '—', 'Data belum dapat dimuat'],
+        ];
+    }
+}

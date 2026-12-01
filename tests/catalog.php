@@ -1,4 +1,6 @@
 <?php
+// Pengujian bersama seluruh anggota: Anggota 1 (A1.*) sampai Anggota 6 (A6.*).
+// Tes ini memastikan katalog memuat tepat 60 interface dengan module, role, dan path yang valid.
 declare(strict_types=1);
 
 $catalog = require dirname(__DIR__) . '/config/interfaces.php';

@@ -1,4 +1,8 @@
 <?php
+// Infrastruktur tampilan bersama:
+// Anggota 1 mengelola A1.*, Anggota 2 mengelola A2.*, Anggota 3 mengelola A3.*,
+// Anggota 4 mengelola A4.*, Anggota 5 mengelola A5.*, dan Anggota 6 mengelola A6.*.
+// Berkas ini membentuk layout, navigasi, tabel, formulir, dashboard, dan detail antar-interface.
 /** @interface renderer for catalogued portal screens */
 declare(strict_types=1);
 
@@ -11,6 +15,12 @@ function interface_rows(string $interfaceId, string $query): array
         $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
         if ($interfaceId === 'A6.2') {
             return Database::fetchAll('SELECT p.id, p.nik, p.nama, p.jenis_kelamin, p.tanggal_lahir, p.pekerjaan, kk.no_kk, w.nama AS rt FROM penduduk p JOIN kartu_keluarga kk ON kk.id = p.kk_id JOIN wilayah w ON w.id = kk.wilayah_id WHERE p.deleted_at IS NULL AND (:q1 = :empty1 OR p.nik LIKE :q2 OR p.nama LIKE :q3 OR kk.no_kk LIKE :q4) ORDER BY p.nama LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search, 'q4' => $search]);
+        }
+        if ($interfaceId === 'A4.2') {
+            return Database::fetchAll(
+                'SELECT p.id, p.nomor_tiket AS tiket, pr.nama AS program, u.nama AS nama_pemohon, CONCAT(LEFT(kk.no_kk, 4), \'********\', RIGHT(kk.no_kk, 4)) AS no_kk, p.status, DATE_FORMAT(COALESCE(p.diajukan_at, p.created_at), \'%Y-%m-%d %H:%i\') AS diajukan_at, (SELECT COUNT(*) FROM berkas_bansos b WHERE b.pendaftaran_id = p.id) AS jumlah_berkas, (SELECT COUNT(*) FROM persyaratan_bansos sy WHERE sy.program_id = p.program_id AND sy.wajib = 1) AS berkas_wajib FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id JOIN users u ON u.id = p.pemohon_user_id JOIN kartu_keluarga kk ON kk.id = p.kk_id WHERE (:q_empty = :empty_value OR p.nomor_tiket LIKE :q_tiket OR pr.nama LIKE :q_program OR u.nama LIKE :q_nama OR kk.no_kk LIKE :q_kk) ORDER BY p.created_at DESC, p.id DESC LIMIT 100',
+                ['q_empty' => $query, 'empty_value' => '', 'q_tiket' => $search, 'q_program' => $search, 'q_nama' => $search, 'q_kk' => $search]
+            );
         }
         if ($interfaceId === 'A6.5') {
             return Database::fetchAll('SELECT u.id, u.nama, u.email, u.status, r.nama AS peran, u.created_at FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND (:q1 = :empty1 OR u.nama LIKE :q2 OR u.email LIKE :q3) ORDER BY u.created_at DESC LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
@@ -119,26 +129,44 @@ function interface_view_table(array $interface, array $rows, string $query = '',
     return $body . '</tbody></table></div></section>';
 }
 
-function interface_view_form(array $interface, array $fields, string $note): string
+function interface_view_form(array $interface, array $fields, string $note, string $submitLabel = ''): string
 {
-    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">FORMULIR</span><h3>' . e((string) $interface['title']) . '</h3></div></div><form class="interface-form" method="post" action="' . e(url(ltrim((string) $interface['path'], '/'))) . '">' . csrf_field();
+    $multipart = count(array_filter($fields, static fn (array $field): bool => ($field[2] ?? '') === 'file')) > 0;
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">FORMULIR</span><h3>' . e((string) $interface['title']) . '</h3></div></div>';
+    $error = flash('error');
+    $success = flash('success');
+    if ($error) $body .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+    if ($success) $body .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+    $body .= '<form class="interface-form" method="post" action="' . e(url(ltrim((string) $interface['path'], '/'))) . '"' . ($multipart ? ' enctype="multipart/form-data"' : '') . '>' . csrf_field();
     foreach ($fields as $field) {
         [$name, $label, $type] = $field;
+        $required = !empty($field[4]) ? ' required' : '';
         $body .= '<label class="field"><span>' . e($label) . '</span>';
         if ($type === 'textarea') {
-            $body .= '<textarea name="' . e($name) . '" rows="4"></textarea>';
+            $body .= '<textarea name="' . e($name) . '" rows="4"' . $required . '></textarea>';
         } elseif ($type === 'select') {
-            $body .= '<select name="' . e($name) . '"><option value="">Pilih opsi</option>';
+            $body .= '<select name="' . e($name) . '"' . $required . '><option value="">Pilih opsi</option>';
             foreach (($field[3] ?? []) as $option) {
-                $body .= '<option value="' . e($option) . '">' . e($option) . '</option>';
+                if (is_array($option)) {
+                    $value = (string) ($option['value'] ?? '');
+                    $optionLabel = (string) ($option['label'] ?? $value);
+                } else {
+                    $value = (string) $option;
+                    $optionLabel = $value;
+                }
+                $body .= '<option value="' . e($value) . '">' . e($optionLabel) . '</option>';
             }
             $body .= '</select>';
         } else {
-            $body .= '<input type="' . e($type) . '" name="' . e($name) . '"' . ($type === 'file' ? ' accept="image/jpeg,image/png,application/pdf"' : '') . '>';
+            $body .= '<input type="' . e($type) . '" name="' . e($name) . '"' . ($type === 'file' ? ' accept="image/jpeg,image/png,application/pdf"' : '') . $required . '>';
         }
         $body .= '</label>';
     }
-    return $body . '<p class="form-note">' . e($note) . '</p><button class="button button--primary" type="submit" disabled>Aksi belum tersedia</button></form></section>';
+    $body .= '<p class="form-note">' . e($note) . '</p>';
+    $body .= $submitLabel !== ''
+        ? '<button class="button button--primary" type="submit">' . e($submitLabel) . '</button>'
+        : '<button class="button button--primary" type="submit" disabled>Aksi belum tersedia</button>';
+    return $body . '</form></section>';
 }
 
 function interface_view_detail(array $interface, string $message, array $rows = []): string

@@ -1,4 +1,7 @@
-<?php declare(strict_types=1); ?>
+<?php
+// Anggota 1 mengerjakan layout autentikasi untuk A1.2 sampai A1.5.
+// Layout ini menampilkan halaman login, registrasi, OTP, dan pemulihan akun.
+declare(strict_types=1); ?>
 <!doctype html>
 <html lang="id">
 <head>

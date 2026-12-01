@@ -1,4 +1,7 @@
-<?php declare(strict_types=1); ?>
+<?php
+// Anggota 1 mengerjakan layout publik A1.1, A1.9, dan A1.10.
+// Layout ini menyediakan kepala halaman, navigasi publik, isi utama, dan footer portal.
+declare(strict_types=1); ?>
 <!doctype html>
 <html lang="id">
 <head>

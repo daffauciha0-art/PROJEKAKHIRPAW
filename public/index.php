@@ -1,4 +1,7 @@
 <?php
+// Entrypoint bersama seluruh anggota (A1-A6): pemrosesan request, autentikasi, routing, dan rendering.
+// Anggota 1 menangani A1.* dan akun; Anggota 2 A2.*; Anggota 3 A3.*;
+// Anggota 4 A4.*; Anggota 5 A5.*; Anggota 6 A6.*.
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/core/Request.php';
@@ -14,6 +17,7 @@ use App\Services\AuthService;
 use App\Models\Penduduk;
 
 require dirname(__DIR__) . '/app/services/AuthService.php';
+require dirname(__DIR__) . '/app/services/CitizenRequestService.php';
 require dirname(__DIR__) . '/app/helpers/interface_renderer.php';
 require dirname(__DIR__) . '/app/models/Penduduk.php';
 
@@ -321,6 +325,74 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
     if ($method !== 'GET' && $method !== 'POST') {
         http_response_code(405);
         render_error('Metode tidak didukung', 'Gunakan tautan atau formulir yang tersedia pada halaman.');
+        exit;
+    }
+    if ($method === 'POST' && in_array($interface['id'], ['A2.2', 'A2.3', 'A2.4', 'A2.6'], true)) {
+        try {
+            $userId = (int) ($user['id'] ?? 0);
+            if ($interface['id'] === 'A2.2' || $interface['id'] === 'A2.3') {
+                $categories = $interface['id'] === 'A2.2' ? 'umum' : ['nikah', 'pindah'];
+                $requestId = App\Services\CitizenRequestService::createLetter($userId, $categories, $_POST);
+                Session::flash('success', 'Draft pengajuan tersimpan. Unggah persyaratan sebelum mengirimnya.');
+                header('Location: ' . url('warga/pengajuan/berkas?id=' . $requestId));
+                exit;
+            }
+            if ($interface['id'] === 'A2.4') {
+                $requestId = filter_var(Request::input('pengajuan_id', 0), FILTER_VALIDATE_INT) ?: 0;
+                if (Request::input('aksi') === 'unggah') {
+                    App\Services\CitizenRequestService::uploadLetterFile(
+                        $userId,
+                        $requestId,
+                        (int) (filter_var(Request::input('persyaratan_id', 0), FILTER_VALIDATE_INT) ?: 0),
+                        Request::file('berkas') ?? []
+                    );
+                    Session::flash('success', 'Berkas berhasil diunggah.');
+                } elseif (Request::input('aksi') === 'kirim') {
+                    App\Services\CitizenRequestService::submitLetter($userId, $requestId);
+                    Session::flash('success', 'Pengajuan surat berhasil dikirim ke petugas.');
+                } else {
+                    throw new RuntimeException('Aksi formulir tidak dikenali.');
+                }
+                header('Location: ' . url('warga/pengajuan/berkas?id=' . $requestId));
+                exit;
+            }
+            if ($interface['id'] === 'A2.6') {
+                $applicationId = filter_var(Request::input('pendaftaran_id', 0), FILTER_VALIDATE_INT) ?: 0;
+                if (Request::input('aksi') === 'unggah') {
+                    App\Services\CitizenRequestService::uploadBenefitFile(
+                        $userId,
+                        $applicationId,
+                        (int) (filter_var(Request::input('persyaratan_id', 0), FILTER_VALIDATE_INT) ?: 0),
+                        Request::file('berkas') ?? []
+                    );
+                    Session::flash('success', 'Berkas persyaratan bansos berhasil diunggah.');
+                    header('Location: ' . url('warga/bansos/daftar?id=' . $applicationId));
+                    exit;
+                }
+                if (Request::input('aksi') === 'kirim') {
+                    App\Services\CitizenRequestService::submitBenefitApplication($userId, $applicationId);
+                    Session::flash('success', 'Pendaftaran bantuan berhasil dikirim.');
+                    header('Location: ' . url('warga/bansos/daftar'));
+                    exit;
+                }
+                $applicationId = App\Services\CitizenRequestService::createBenefitDraft($userId, $_POST);
+                Session::flash('success', 'Draft pendaftaran tersimpan. Lengkapi persyaratan sebelum mengirim.');
+                header('Location: ' . url('warga/bansos/daftar?id=' . $applicationId));
+                exit;
+            }
+        } catch (Throwable $exception) {
+            Session::flash('error', $exception instanceof RuntimeException
+                ? $exception->getMessage()
+                : 'Pengajuan belum dapat disimpan. Pastikan migrasi database sudah berhasil, lalu coba lagi.');
+            $suffix = match ($interface['id']) {
+                'A2.4' => '?id=' . (int) (filter_var(Request::input('pengajuan_id', 0), FILTER_VALIDATE_INT) ?: 0),
+                'A2.6' => '?id=' . (int) (filter_var(Request::input('pendaftaran_id', 0), FILTER_VALIDATE_INT) ?: 0),
+                default => '',
+            };
+            header('Location: ' . url(ltrim((string) $interface['path'], '/') . $suffix));
+            exit;
+        }
+        header('Location: ' . url(ltrim((string) $interface['path'], '/')));
         exit;
     }
     render_page((string) $interface['title'], render_interface_screen($interface, $interfaceCatalog, $user), $user ? 'app' : 'public');

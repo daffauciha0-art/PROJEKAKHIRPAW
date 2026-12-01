@@ -1,4 +1,5 @@
 <?php
+// Anggota 1 — katalog interface A1.1 sampai A1.10: portal, autentikasi, akun, dan bantuan.
 declare(strict_types=1);
 
 return [

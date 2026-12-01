@@ -1,8 +1,10 @@
 <?php
+// Infrastruktur bersama seluruh anggota — pembacaan data POST, GET, unggahan, server, dan alamat klien.
 declare(strict_types=1);
 
 namespace App\Core;
 
+// Melindungi controller agar tidak mengakses superglobal PHP secara langsung.
 final class Request
 {
     public static function input(string $key, mixed $default = null): mixed

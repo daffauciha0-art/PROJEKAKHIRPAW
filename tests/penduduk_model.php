@@ -1,4 +1,6 @@
 <?php
+// Anggota 6 — interface A6.2 (Data Penduduk) dan A6.3 (Kartu Keluarga).
+// Tes ini memeriksa create, pencarian/paginasi, update, dan soft-delete model penduduk.
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/core/Env.php';

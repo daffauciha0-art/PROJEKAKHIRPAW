@@ -1,4 +1,6 @@
 <?php
+// Anggota 1 — interface A1.3 (Registrasi Warga) dan A1.5 (Verifikasi OTP).
+// Tes ini mensimulasikan pencocokan master, unggah KTP/selfie, OTP, dan aktivasi akun.
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/core/Env.php';

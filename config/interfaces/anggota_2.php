@@ -1,4 +1,5 @@
 <?php
+// Anggota 2 — katalog interface A2.1 sampai A2.10: layanan warga, surat, bansos, dan tracking.
 declare(strict_types=1);
 
 return [

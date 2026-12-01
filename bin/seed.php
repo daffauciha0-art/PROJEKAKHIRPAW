@@ -1,4 +1,6 @@
 <?php
+// Anggota 6 — data pendukung seluruh modul dan akun demo setiap role, termasuk A6.1-A6.10.
+// Script ini mengisi role, pengaturan, wilayah, KK, penduduk, dan akun pengujian dari data fiktif.
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/core/Env.php';
@@ -76,6 +78,37 @@ try {
                 'nama' => $userName, 'password_hash' => password_hash('Demo@12345', PASSWORD_DEFAULT),
                 'status' => 'aktif', 'ttd_hash' => $passphrase ? password_hash($passphrase, PASSWORD_DEFAULT) : null,
             ]);
+        }
+        $demoLetterTypes = [
+            ['SKD', 'Surat Keterangan Domisili', 'umum'],
+            ['SKU', 'Surat Keterangan Usaha', 'umum'],
+            ['SKTM', 'Surat Keterangan Tidak Mampu', 'umum'],
+            ['NIKAH', 'Surat Pengantar Nikah', 'nikah'],
+            ['PINDAH', 'Surat Keterangan Pindah', 'pindah'],
+        ];
+        $insertLetterType = $pdo->prepare("INSERT IGNORE INTO jenis_surat (kode, nama, kategori, deskripsi, aktif, urutan) VALUES (:kode, :nama, :kategori, 'Layanan surat demo lokal.', 1, 10)");
+        $findLetterType = $pdo->prepare('SELECT id FROM jenis_surat WHERE kode = :kode');
+        $findLetterRequirement = $pdo->prepare('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :jenis_id LIMIT 1');
+        $insertLetterRequirement = $pdo->prepare("INSERT INTO persyaratan_surat (jenis_surat_id, nama, deskripsi, wajib, tipe_berkas, maks_ukuran_kb, urutan) VALUES (:jenis_id, 'Identitas pendukung', 'Unggah dokumen pendukung dalam PDF, JPG, atau PNG.', 1, 'pdf,jpg,png', 2048, 1)");
+        foreach ($demoLetterTypes as [$typeCode, $typeName, $category]) {
+            $insertLetterType->execute(['kode' => $typeCode, 'nama' => $typeName, 'kategori' => $category]);
+            $findLetterType->execute(['kode' => $typeCode]);
+            $typeId = (int) $findLetterType->fetchColumn();
+            $findLetterRequirement->execute(['jenis_id' => $typeId]);
+            if (!$findLetterRequirement->fetchColumn()) {
+                $insertLetterRequirement->execute(['jenis_id' => $typeId]);
+            }
+        }
+        $insertProgram = $pdo->prepare("INSERT IGNORE INTO program_bansos (kode, nama, deskripsi, jenis_bantuan, nilai_per_penerima, periode_nama, tahun, kuota, buka_at, tutup_at, status) VALUES ('DEMO-2026', 'Bantuan Sosial Desa 2026', 'Program contoh untuk pengujian pengajuan warga.', 'tunai', 500000, 'Periode Demo', 2026, 100, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 'dibuka')");
+        $insertProgram->execute();
+        $findProgram = $pdo->prepare("SELECT id FROM program_bansos WHERE kode = 'DEMO-2026'");
+        $findProgram->execute();
+        $programId = (int) $findProgram->fetchColumn();
+        $findBenefitRequirement = $pdo->prepare('SELECT id FROM persyaratan_bansos WHERE program_id = :program_id LIMIT 1');
+        $findBenefitRequirement->execute(['program_id' => $programId]);
+        if (!$findBenefitRequirement->fetchColumn()) {
+            $insertBenefitRequirement = $pdo->prepare("INSERT INTO persyaratan_bansos (program_id, nama, deskripsi, wajib, tipe_berkas, maks_ukuran_kb, urutan) VALUES (:program_id, 'Dokumen pendukung keluarga', 'Unggah dokumen pendukung dalam PDF, JPG, atau PNG.', 1, 'pdf,jpg,png', 2048, 1)");
+            $insertBenefitRequirement->execute(['program_id' => $programId]);
         }
         $pdo->commit();
     } catch (Throwable $exception) {

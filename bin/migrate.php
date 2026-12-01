@@ -1,4 +1,6 @@
 <?php
+// Anggota 6 — interface A6.6 (Pengaturan Sistem) dan A6.10 (Backup & Pemeliharaan).
+// Script ini menjalankan skema baseline serta mencatat dan menerapkan migrasi SQL yang belum dijalankan.
 declare(strict_types=1);
 
 require dirname(__DIR__) . '/app/core/Env.php';

@@ -1,4 +1,6 @@
 <?php
+// Infrastruktur bersama seluruh anggota (A1-A6), terutama keamanan sistem milik Anggota 6.
+// Script ini membuat APP_KEY acak dan memperbaruinya pada file konfigurasi .env.
 declare(strict_types=1);
 
 $envPath = dirname(__DIR__) . '/.env';

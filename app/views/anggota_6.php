@@ -1,4 +1,6 @@
 <?php
+// Anggota 6 mengerjakan interface A6.1 sampai A6.10.
+// Renderer ini menyusun dashboard admin, penduduk, KK, akun staf, wilayah, pengaturan, audit, dan backup.
 declare(strict_types=1);
 
 return static function (array $interface, array $catalog, ?array $user): string {

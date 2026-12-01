@@ -1,4 +1,6 @@
 <?php
+// Pengujian bersama seluruh anggota (A1-A6); terutama verifikasi halaman publik milik Anggota 1.
+// Tes ini memeriksa status HTTP, teks halaman, aset statis, dan perlindungan POST tanpa CSRF.
 declare(strict_types=1);
 
 $baseUrl = $argv[1] ?? 'http://127.0.0.1:8000';

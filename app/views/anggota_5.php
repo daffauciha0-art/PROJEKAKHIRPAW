@@ -1,4 +1,6 @@
 <?php
+// Anggota 5 mengerjakan interface A5.1 sampai A5.10.
+// Renderer ini menyusun keputusan Kepala Desa, persetujuan surat/SK, tanda tangan, dan ringkasan eksekutif.
 declare(strict_types=1);
 
 return static function (array $interface, array $catalog, ?array $user): string {

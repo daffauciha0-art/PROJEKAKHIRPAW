@@ -1,4 +1,6 @@
 <?php
+// Anggota 1 mengerjakan interface A1.1 sampai A1.10.
+// Renderer ini memilih tampilan publik, autentikasi, dashboard, profil, keamanan, dan bantuan.
 declare(strict_types=1);
 
 return static function (array $interface, array $catalog, ?array $user): string {

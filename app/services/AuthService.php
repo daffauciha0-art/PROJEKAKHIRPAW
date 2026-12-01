@@ -1,4 +1,6 @@
 <?php
+// Anggota 1 — interface A1.2 sampai A1.5 serta keamanan akun A1.8.
+// Service ini mengatur login, blokir percobaan, OTP, registrasi, reset kata sandi, dan unggahan identitas.
 declare(strict_types=1);
 
 namespace App\Services;

@@ -1,4 +1,7 @@
-<?php declare(strict_types=1); ?>
+<?php
+// Layout bersama seluruh anggota (A1-A6).
+// Berkas ini membungkus halaman workspace untuk semua role setelah proses autentikasi.
+declare(strict_types=1); ?>
 <!doctype html>
 <html lang="id">
 <head>

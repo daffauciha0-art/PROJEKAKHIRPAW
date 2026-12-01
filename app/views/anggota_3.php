@@ -1,4 +1,6 @@
 <?php
+// Anggota 3 mengerjakan interface A3.1 sampai A3.10.
+// Renderer ini menyusun dashboard operator, verifikasi surat, jenis surat, template, laporan, dan agenda.
 declare(strict_types=1);
 
 return static function (array $interface, array $catalog, ?array $user): string {
