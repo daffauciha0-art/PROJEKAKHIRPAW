@@ -22,6 +22,12 @@ function interface_rows(string $interfaceId, string $query): array
                 ['q_empty' => $query, 'empty_value' => '', 'q_tiket' => $search, 'q_program' => $search, 'q_nama' => $search, 'q_kk' => $search]
             );
         }
+        if ($interfaceId === 'A4.3') {
+            return Database::fetchAll(
+                "SELECT p.id, p.nomor_tiket AS tiket, pr.nama AS program, u.nama AS nama_pemohon, p.status, DATE_FORMAT(COALESCE(p.diajukan_at, p.created_at), '%Y-%m-%d %H:%i') AS diajukan_at, (SELECT COUNT(*) FROM berkas_bansos b WHERE b.pendaftaran_id = p.id) AS jumlah_berkas FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id JOIN users u ON u.id = p.pemohon_user_id WHERE p.status IN ('diajukan','verifikasi_berkas','perlu_revisi') AND (:q_empty = :empty_value OR p.nomor_tiket LIKE :q_tiket OR pr.nama LIKE :q_program OR u.nama LIKE :q_nama) ORDER BY FIELD(p.status, 'diajukan', 'verifikasi_berkas', 'perlu_revisi'), p.diajukan_at ASC, p.id ASC LIMIT 100",
+                ['q_empty' => $query, 'empty_value' => '', 'q_tiket' => $search, 'q_program' => $search, 'q_nama' => $search]
+            );
+        }
         if ($interfaceId === 'A6.5') {
             return Database::fetchAll('SELECT u.id, u.nama, u.email, u.status, r.nama AS peran, u.created_at FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND (:q1 = :empty1 OR u.nama LIKE :q2 OR u.email LIKE :q3) ORDER BY u.created_at DESC LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
         }
@@ -114,6 +120,7 @@ function interface_view_table(array $interface, array $rows, string $query = '',
     foreach ($columns as $column) {
         $body .= '<th>' . e(str_replace('_', ' ', ucfirst((string) $column))) . '</th>';
     }
+    if (($interface['id'] ?? '') === 'A4.2') $body .= '<th>Aksi</th>';
     $body .= '</tr></thead><tbody>';
     foreach ($rows as $row) {
         $body .= '<tr>';
@@ -123,6 +130,9 @@ function interface_view_table(array $interface, array $rows, string $query = '',
                 $value = substr($value, 0, 4) . '********' . substr($value, -4);
             }
             $body .= '<td>' . e($value) . '</td>';
+        }
+        if (($interface['id'] ?? '') === 'A4.2') {
+            $body .= '<td><a class="text-link" href="' . e(url('pengelola/pendaftar/verifikasi?id=' . (int) ($row['id'] ?? 0))) . '">Periksa</a></td>';
         }
         $body .= '</tr>';
     }

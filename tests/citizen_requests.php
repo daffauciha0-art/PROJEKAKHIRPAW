@@ -15,6 +15,7 @@ if (!extension_loaded('curl')) {
 Env::load(dirname(__DIR__) . '/.env');
 $baseUrl = rtrim($argv[1] ?? 'http://127.0.0.1:8000', '/');
 $cookie = tempnam(sys_get_temp_dir(), 'portal-a2-cookie-');
+$managerCookie = tempnam(sys_get_temp_dir(), 'portal-a4-cookie-');
 $pdf = tempnam(sys_get_temp_dir(), 'portal-a2-pdf-');
 file_put_contents($pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF");
 $letterIds = [];
@@ -28,6 +29,28 @@ $request = static function (string $path, ?array $fields = null) use ($baseUrl, 
         CURLOPT_HEADER => true,
         CURLOPT_COOKIEFILE => $cookie,
         CURLOPT_COOKIEJAR => $cookie,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT => 15,
+    ]);
+    if ($fields !== null) {
+        curl_setopt($handle, CURLOPT_POST, true);
+        curl_setopt($handle, CURLOPT_POSTFIELDS, $fields);
+    }
+    $response = curl_exec($handle);
+    $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+    $headerSize = (int) curl_getinfo($handle, CURLINFO_HEADER_SIZE);
+    $headers = is_string($response) ? substr($response, 0, $headerSize) : '';
+    $body = is_string($response) ? substr($response, $headerSize) : '';
+    curl_close($handle);
+    return [$status, $body, $headers];
+};
+$managerRequest = static function (string $path, ?array $fields = null) use ($baseUrl, $managerCookie): array {
+    $handle = curl_init($baseUrl . $path);
+    curl_setopt_array($handle, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => true,
+        CURLOPT_COOKIEFILE => $managerCookie,
+        CURLOPT_COOKIEJAR => $managerCookie,
         CURLOPT_FOLLOWLOCATION => false,
         CURLOPT_TIMEOUT => 15,
     ]);
@@ -159,6 +182,8 @@ try {
         throw new RuntimeException('Record berkas bansos tidak tersimpan: ' . html_entity_decode(strip_tags($errorMatch[1] ?? 'redirect tanpa pesan error'), ENT_QUOTES | ENT_HTML5, 'UTF-8'));
     }
     $storedFiles[] = dirname(__DIR__) . '/' . $benefitFile['path'];
+    $benefitFileId = (int) (Database::fetch('SELECT id FROM berkas_bansos WHERE pendaftaran_id = :id LIMIT 1', ['id' => $benefitId])['id'] ?? 0);
+    $assert($benefitFileId > 0, 'ID lampiran bansos tidak tersedia.');
     [$status, $benefitPage] = $request('/warga/bansos/daftar?id=' . $benefitId);
     [$status] = $request('/warga/bansos/daftar', [
         '_csrf' => $csrf($benefitPage),
@@ -169,6 +194,17 @@ try {
     $assert($status === 302 && ($benefit['status'] ?? '') === 'diajukan', 'Pendaftaran bansos tidak berpindah ke status diajukan.');
     $managerRows = interface_rows('A4.2', '');
     $assert(count(array_filter($managerRows, static fn (array $row): bool => (int) $row['id'] === $benefitId)) === 1, 'Pendaftaran yang dikirim tidak muncul di daftar pengelola A4.2.');
+    [$status, $managerLogin] = $managerRequest('/login');
+    [$status] = $managerRequest('/login', ['_csrf' => $csrf($managerLogin), 'identifier' => 'pengelola@desa.test', 'password' => 'Demo@12345']);
+    $assert($status === 302, 'Login pengelola demo gagal.');
+    [$status, $reviewQueue] = $managerRequest('/pengelola/pendaftar/verifikasi');
+    $assert($status === 200 && str_contains($reviewQueue, (string) $benefitId) && str_contains($reviewQueue, 'Tinjau'), 'Pendaftaran tidak tampil pada antrean verifikasi A4.3.');
+    [$status, $reviewDetail] = $managerRequest('/pengelola/pendaftar/verifikasi?id=' . $benefitId);
+    $assert($status === 200 && str_contains($reviewDetail, 'Program Tes Integrasi') && str_contains($reviewDetail, 'Dokumen tes wajib') && str_contains($reviewDetail, 'Buka berkas'), 'Detail pendaftar atau lampiran tidak tampil di A4.3.');
+    [$fileStatus, $fileBody, $fileHeaders] = $managerRequest('/pengelola/pendaftar/verifikasi?berkas=' . $benefitFileId);
+    $assert($fileStatus === 200 && str_contains($fileHeaders, 'Content-Type: application/pdf') && str_starts_with($fileBody, '%PDF-1.4'), 'Pengelola tidak dapat membuka lampiran secara privat.');
+    [$wargaFileStatus] = $request('/pengelola/pendaftar/verifikasi?berkas=' . $benefitFileId);
+    $assert($wargaFileStatus === 403, 'Akses lampiran pengelola tidak ditolak untuk role warga.');
     [$status] = $request('/warga/bansos/daftar', $benefitFields);
     $assert($status === 302, 'Pendaftaran duplikat tidak kembali dengan validasi.');
     $duplicateNotice = Database::fetch('SELECT COUNT(*) AS jumlah FROM pendaftaran_bansos WHERE program_id = :program_id AND kk_id = (SELECT kk_id FROM penduduk WHERE id = :person_id)', ['program_id' => $program['id'], 'person_id' => $user['penduduk_id']]);
@@ -182,4 +218,5 @@ try {
     if ($testProgramId !== null) Database::query('DELETE FROM program_bansos WHERE id = :id', ['id' => $testProgramId]);
     if (is_file($pdf)) unlink($pdf);
     if (is_file($cookie)) unlink($cookie);
+    if (is_file($managerCookie)) unlink($managerCookie);
 }

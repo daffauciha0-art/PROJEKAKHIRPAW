@@ -327,6 +327,30 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
         render_error('Metode tidak didukung', 'Gunakan tautan atau formulir yang tersedia pada halaman.');
         exit;
     }
+    if ($interface['id'] === 'A4.3' && $method === 'GET' && Request::query('berkas') !== null) {
+        $fileId = filter_var(Request::query('berkas'), FILTER_VALIDATE_INT);
+        $attachment = $fileId ? Database::fetch(
+            'SELECT b.path, b.nama_asli, b.mime FROM berkas_bansos b JOIN pendaftaran_bansos p ON p.id = b.pendaftaran_id WHERE b.id = :id',
+            ['id' => $fileId]
+        ) : null;
+        $relativePath = (string) ($attachment['path'] ?? '');
+        $storageDirectory = realpath(dirname(__DIR__) . '/storage/uploads/bansos');
+        $filePath = preg_match('#^storage/uploads/bansos/[a-f0-9]{32}\.(pdf|jpg|png)$#D', $relativePath) === 1
+            ? realpath(dirname(__DIR__) . '/' . $relativePath)
+            : false;
+        $allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!$attachment || !$storageDirectory || !$filePath || !str_starts_with($filePath, $storageDirectory . DIRECTORY_SEPARATOR) || !is_file($filePath) || !in_array($attachment['mime'], $allowedMimeTypes, true)) {
+            http_response_code(404);
+            render_error('Berkas tidak ditemukan', 'Lampiran tidak tersedia atau sudah dipindahkan.');
+            exit;
+        }
+        header('Content-Type: ' . $attachment['mime']);
+        header('Content-Length: ' . (string) filesize($filePath));
+        header("Content-Disposition: inline; filename*=UTF-8''" . rawurlencode(basename((string) $attachment['nama_asli'])));
+        header('X-Content-Type-Options: nosniff');
+        readfile($filePath);
+        exit;
+    }
     if ($method === 'POST' && in_array($interface['id'], ['A2.2', 'A2.3', 'A2.4', 'A2.6'], true)) {
         try {
             $userId = (int) ($user['id'] ?? 0);
