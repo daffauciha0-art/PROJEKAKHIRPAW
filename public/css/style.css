@@ -688,7 +688,7 @@ body {
     .service-item { animation: none; }
 }
 
-.letter-requirement-groups, .letter-requirements {
+.letter-requirement-groups, .letter-requirements, .letter-fields {
     min-width: 0;
     margin: 0;
     padding: 14px;
@@ -696,13 +696,41 @@ body {
     border-radius: 6px;
 }
 
-.letter-requirement-groups > legend, .letter-requirements > legend {
+.letter-requirement-groups > legend, .letter-requirements > legend, .letter-fields > legend {
     padding: 0 6px;
     color: var(--forest-deep);
     font-weight: 700;
 }
 
-.letter-requirements[disabled] { display: none; }
+.letter-requirements[disabled], .letter-fields[disabled] { display: none; }
+
+.resident-details {
+    min-width: 0;
+    margin: 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+.resident-details > legend {
+    padding: 0 6px;
+    color: var(--forest-deep);
+    font-weight: 700;
+}
+
+.resident-details__grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.resident-details__address { grid-column: 1 / -1; }
+.resident-details input[readonly], .resident-details textarea[readonly] { background: #f3f6f4; color: #43564c; }
+
+@media (max-width: 700px) {
+    .resident-details__grid { grid-template-columns: 1fr; }
+    .resident-details__address { grid-column: auto; }
+}
 
 .progress-list {
     display: grid;

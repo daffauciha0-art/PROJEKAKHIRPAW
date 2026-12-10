@@ -9,14 +9,32 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.querySelectorAll('[data-letter-type-select]').forEach((select) => {
         const form = select.closest('[data-letter-application-form]');
-        const groups = form?.querySelectorAll('[data-letter-requirements]') ?? [];
+        const groups = form?.querySelectorAll('[data-letter-requirements], [data-letter-fields]') ?? [];
         const updateRequirements = () => {
             groups.forEach((group) => {
-                group.disabled = group.dataset.letterRequirements !== select.value;
+                group.disabled = (group.dataset.letterRequirements ?? group.dataset.letterFields) !== select.value;
             });
         };
         select.addEventListener('change', updateRequirements);
         updateRequirements();
+    });
+
+    document.querySelectorAll('[data-resident-select]').forEach((select) => {
+        const form = select.closest('[data-letter-application-form]');
+        const identityFields = form?.querySelectorAll('[data-resident-value]') ?? [];
+        const updateResident = () => {
+            const option = select.selectedOptions[0];
+            identityFields.forEach((field) => {
+                const key = field.dataset.residentValue;
+                const dataKey = key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
+                const value = option?.dataset[dataKey] ?? '';
+                field.value = key === 'jenis-kelamin'
+                    ? ({ L: 'Laki-laki', P: 'Perempuan' }[value] ?? value)
+                    : value;
+            });
+        };
+        select.addEventListener('change', updateResident);
+        updateResident();
     });
 
     const workspace = document.querySelector('.workspace');

@@ -58,8 +58,15 @@ function operator_letter_detail(array $interface): string
     $form = json_decode((string) $request['data_form'], true);
     $form = is_array($form) ? $form : [];
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DETAIL PENGAJUAN</span><h3>' . e((string) $request['nomor_tiket']) . '</h3></div><span class="record-count">' . e(ucfirst(str_replace('_', ' ', (string) $request['status']))) . '</span></div><div class="table-scroll"><table class="data-table"><tbody>';
-    foreach (['Kode surat' => $request['nomor_tiket'], 'Nama pemohon' => $request['nama_pemohon'], 'Nama pada surat' => $request['nama_subjek'] ?? '', 'NIK' => $request['nik'] ?? $request['nik_akun'] ?? '', 'Jenis surat' => $request['jenis_surat'], 'Keperluan' => $form['keperluan'] ?? $request['catatan_pemohon'] ?? '', 'Alamat' => $request['alamat'] ?? ''] as $label => $value) {
+    foreach (['Kode surat' => $request['nomor_tiket'], 'Nama pemohon' => $request['nama_pemohon'], 'Nama pada surat' => $request['nama_subjek'] ?? '', 'NIK' => $request['nik'] ?? $request['nik_akun'] ?? '', 'Jenis surat' => $request['jenis_surat'], 'Keperluan' => $form['keperluan'] ?? $request['catatan_pemohon'] ?? '', 'Pekerjaan' => $form['pekerjaan'] ?? '', 'Alamat' => $request['alamat'] ?? ''] as $label => $value) {
         $body .= '<tr><th>' . e($label) . '</th><td>' . e((string) $value) . '</td></tr>';
+    }
+    foreach ($form as $key => $value) {
+        if (in_array($key, ['keperluan', 'pekerjaan', 'catatan'], true) || !is_scalar($value)) continue;
+        $body .= '<tr><th>' . e(ucfirst(str_replace('_', ' ', (string) $key))) . '</th><td>' . e((string) $value) . '</td></tr>';
+    }
+    if (!empty($request['catatan_petugas'])) {
+        $body .= '<tr><th>Catatan operator</th><td>' . e((string) $request['catatan_petugas']) . '</td></tr>';
     }
     $body .= '</tbody></table></div><div class="panel-heading"><div><span class="eyebrow">LAMPIRAN</span><h3>Berkas persyaratan</h3></div><span class="record-count">' . count($request['berkas']) . ' berkas</span></div>';
     if ($request['berkas'] === []) $body .= '<p class="form-note">Belum ada berkas yang diunggah.</p>';
@@ -70,7 +77,13 @@ function operator_letter_detail(array $interface): string
     }
     $body .= '<div class="panel-heading"><div><span class="eyebrow">KELENGKAPAN</span><h3>Persyaratan jenis surat</h3></div></div><ul class="requirement-list">';
     foreach ($request['persyaratan'] as $requirement) $body .= '<li>' . e((string) $requirement['nama']) . ' · ' . ((int) $requirement['jumlah_berkas'] > 0 ? 'terunggah' : (!empty($requirement['wajib']) ? 'belum lengkap' : 'opsional')) . '</li>';
-    $body .= '</ul><a class="button button--primary" href="' . e(url('operator/pengajuan/revisi?id=' . $id)) . '">Catat keputusan</a></section>';
+    $body .= '</ul>';
+    if ($request['status'] === 'draft_surat') {
+        $body .= '<div class="alert alert--success" role="status">Pengajuan disetujui. Draft surat sudah dibuat.</div><a class="button button--primary" href="' . e(url('operator/pengajuan/draft?id=' . $id)) . '">Buka draft surat</a>';
+    } elseif (in_array($request['status'], ['diajukan', 'verifikasi'], true)) {
+        $body .= '<a class="button button--primary" href="' . e(url('operator/pengajuan/revisi?id=' . $id)) . '">Catat keputusan</a>';
+    }
+    $body .= '</section>';
     return $body;
 }
 
@@ -79,8 +92,20 @@ function operator_letter_review(array $interface): string
     $id = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
     $request = $id > 0 ? \App\Services\CitizenRequestService::operatorLetterDetail($id) : null;
     if (!$request) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Pilih pengajuan dari antrean sebelum mencatat keputusan.</b><a class="text-link" href="' . e(url('operator/pengajuan')) . '">Buka antrean</a></div></section>';
-    if (!in_array($request['status'], ['diajukan', 'verifikasi'], true)) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Pengajuan ini sudah diproses.</b><p>Status saat ini: ' . e((string) $request['status']) . '</p><a class="text-link" href="' . e(url('operator/pengajuan/detail?id=' . $id)) . '">Kembali ke detail</a></div></section>';
-    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">KEPUTUSAN VERIFIKASI</span><h3>' . e((string) $request['nomor_tiket']) . ' · ' . e((string) $request['nama_pemohon']) . '</h3></div></div><p class="form-note">Kode surat dan jenis layanan: ' . e((string) $request['nomor_tiket']) . ' · ' . e((string) $request['jenis_surat']) . '</p><form class="interface-form" method="post" action="' . e(url('operator/pengajuan/revisi?id=' . $id)) . '">' . csrf_field() . '<input type="hidden" name="pengajuan_id" value="' . $id . '"><label class="field"><span>Keputusan</span><select name="keputusan" required><option value="">Pilih keputusan</option><option value="setujui">Disetujui</option><option value="revisi">Perlu revisi</option><option value="tolak">Ditolak</option></select></label><label class="field"><span>Kategori alasan revisi / penolakan</span><select name="kategori"><option value="">Pilih kategori</option><option value="nama_tidak_sesuai">Nama tidak sesuai</option><option value="ktp_buram">Foto KTP buram</option><option value="dokumen_rusak">Dokumen rusak</option><option value="berkas_tidak_lengkap">Berkas tidak lengkap</option><option value="lainnya">Lainnya</option></select></label><label class="field"><span>Keterangan untuk warga</span><textarea name="keterangan" rows="4" maxlength="2000" placeholder="Jelaskan bagian dokumen yang perlu diperbaiki"></textarea></label><p class="form-note">Persetujuan membuat draft surat otomatis untuk diperiksa sebelum dicetak.</p><button class="button button--primary" type="submit">Simpan keputusan</button></form></section>';
+    $error = flash('error');
+    $success = flash('success');
+    if (!in_array($request['status'], ['diajukan', 'verifikasi'], true)) {
+        $message = '<section class="data-panel interface-panel">';
+        if ($error) $message .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+        if ($success) $message .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+        $message .= '<div class="empty-state"><b>Pengajuan ini sudah diproses.</b><p>Status saat ini: ' . e((string) $request['status']) . '</p><a class="text-link" href="' . e(url('operator/pengajuan/detail?id=' . $id)) . '">Kembali ke detail</a>';
+        if ($request['status'] === 'draft_surat') $message .= ' · <a class="text-link" href="' . e(url('operator/pengajuan/draft?id=' . $id)) . '">Buka draft</a>';
+        return $message . '</div></section>';
+    }
+    $body = '<section class="data-panel interface-panel">';
+    if ($error) $body .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+    if ($success) $body .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+    $body .= '<div class="panel-heading"><div><span class="eyebrow">KEPUTUSAN VERIFIKASI</span><h3>' . e((string) $request['nomor_tiket']) . ' · ' . e((string) $request['nama_pemohon']) . '</h3></div></div><p class="form-note">Kode surat dan jenis layanan: ' . e((string) $request['nomor_tiket']) . ' · ' . e((string) $request['jenis_surat']) . '</p><form class="interface-form" method="post" action="' . e(url('operator/pengajuan/revisi?id=' . $id)) . '">' . csrf_field() . '<input type="hidden" name="pengajuan_id" value="' . $id . '"><label class="field"><span>Keputusan</span><select name="keputusan" required><option value="">Pilih keputusan</option><option value="setujui">Disetujui</option><option value="revisi">Perlu revisi</option><option value="tolak">Ditolak</option></select></label><label class="field"><span>Kategori alasan revisi / penolakan</span><select name="kategori"><option value="">Pilih kategori</option><option value="nama_tidak_sesuai">Nama tidak sesuai</option><option value="ktp_buram">Foto KTP buram</option><option value="dokumen_rusak">Dokumen rusak</option><option value="berkas_tidak_lengkap">Berkas tidak lengkap</option><option value="lainnya">Lainnya</option></select></label><label class="field"><span>Keterangan untuk warga</span><textarea name="keterangan" rows="4" maxlength="2000" placeholder="Jelaskan bagian dokumen yang perlu diperbaiki"></textarea></label><p class="form-note">Draft hanya dibuat jika disetujui dan semua berkas wajib tersedia. Jika berkas belum lengkap, lengkapi dahulu atau pilih perlu revisi.</p><button class="button button--primary" type="submit">Simpan keputusan</button></form></section>';
     return $body;
 }
 
@@ -88,8 +113,8 @@ function operator_letter_draft(array $interface): string
 {
     $id = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
     $draft = $id > 0 ? \App\Services\CitizenRequestService::operatorLetterDraft($id) : null;
-    if (!$draft) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Draft belum tersedia.</b><p>Draft dibuat otomatis setelah pengajuan disetujui.</p><a class="text-link" href="' . e(url('operator/pengajuan')) . '">Pilih pengajuan</a></div></section>';
-    $actions = '<button class="button button--secondary" type="button" data-print>Cetak / Simpan PDF</button>';
+    if (!$draft) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Draft belum tersedia.</b><p>Draft dibuat otomatis setelah pengajuan disetujui dan seluruh persyaratan berkas wajib dinyatakan lengkap.</p><a class="text-link" href="' . e(url('operator/pengajuan')) . '">Pilih pengajuan</a></div></section>';
+    $actions = '<button class="button button--secondary" type="button" data-print>Unduh / Cetak PDF</button>';
     if ($draft['status'] === 'draft_surat') {
         $actions .= '<form method="post" action="' . e(url('operator/pengajuan/draft?id=' . $id)) . '">' . csrf_field() . '<input type="hidden" name="pengajuan_id" value="' . $id . '"><button class="button button--primary" type="submit">Teruskan ke Kepala Desa</button></form>';
     }

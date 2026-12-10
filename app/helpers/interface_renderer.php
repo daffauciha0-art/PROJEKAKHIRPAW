@@ -108,9 +108,6 @@ function interface_view_table(array $interface, array $rows, string $query = '',
 {
     $path = (string) $interface['path'];
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DATA MODUL</span><h3>' . e((string) $interface['title']) . '</h3></div><span class="record-count">' . count($rows) . ' baris</span></div><form class="table-toolbar" method="get" action="' . e(url(ltrim($path, '/'))) . '"><label class="field"><span class="sr-only">Cari data</span><input name="q" value="' . e($query) . '" placeholder="Cari data"></label><button class="button button--secondary" type="submit">Cari</button>';
-    if (($interface['id'] ?? '') === 'A6.2') {
-        $body .= '<a class="button button--primary" href="' . e(url('admin/penduduk/buat')) . '">Tambah penduduk</a>';
-    }
     $body .= '</form>';
     if ($rows === []) {
         return $body . '<div class="empty-state"><span class="empty-state__icon">⌕</span><b>' . e($emptyMessage) . '</b><p>Data akan muncul setelah transaksi tercatat atau filter diubah.</p></div></section>';

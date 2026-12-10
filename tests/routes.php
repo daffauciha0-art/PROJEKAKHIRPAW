@@ -16,6 +16,13 @@ $accounts = [
     'kepala_desa' => 'kades@desa.test',
     'super_admin' => 'admin@desa.test',
 ];
+$roleHomes = [
+    'warga' => '/dashboard',
+    'operator_surat' => '/operator',
+    'pengelola_bansos' => '/pengelola',
+    'kepala_desa' => '/kades',
+    'super_admin' => '/admin',
+];
 $failures = [];
 foreach ($accounts as $role => $email) {
     $cookie = tempnam(sys_get_temp_dir(), 'portal-route-');
@@ -53,6 +60,10 @@ foreach ($accounts as $role => $email) {
         @unlink($cookie);
         continue;
     }
+    [$verifyStatus, $verifyBody] = $request('/verifikasi');
+    if ($verifyStatus !== 200 || !str_contains($verifyBody, 'Kembali ke ruang kerja') || !str_contains($verifyBody, 'href="' . $roleHomes[$role] . '"')) {
+        $failures[] = "{$role}: tautan kembali dari verifikasi publik tidak mengarah ke ruang kerja.";
+    }
     foreach ($catalog as $id => $interface) {
         if ($interface['role'] !== $role && $interface['role'] !== 'any') continue;
         if (in_array($interface['path'], ['/login', '/daftar', '/lupa-password', '/verifikasi-otp'], true)) continue;
@@ -71,6 +82,15 @@ if ($failures === []) {
     $headerSize = (int) curl_getinfo($handle, CURLINFO_HEADER_SIZE);
     $loginBody = is_string($loginPage) ? substr($loginPage, $headerSize) : '';
     curl_close($handle);
+    $handle = curl_init($baseUrl . '/verifikasi');
+    curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_FOLLOWLOCATION => false]);
+    $publicPageResponse = curl_exec($handle);
+    $publicHeaderSize = (int) curl_getinfo($handle, CURLINFO_HEADER_SIZE);
+    $publicPageBody = is_string($publicPageResponse) ? substr($publicPageResponse, $publicHeaderSize) : '';
+    curl_close($handle);
+    if (!str_contains($publicPageBody, 'Masuk') || str_contains($publicPageBody, 'Kembali ke ruang kerja')) {
+        $failures[] = 'Pengunjung tanpa sesi tidak mendapat navigasi publik yang sesuai.';
+    }
     preg_match('/name="_csrf" value="([^"]+)"/', $loginBody, $csrfMatch);
     $handle = curl_init($baseUrl . '/login');
     curl_setopt_array($handle, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_COOKIEFILE => $cookie, CURLOPT_COOKIEJAR => $cookie, CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query(['_csrf' => $csrfMatch[1] ?? '', 'identifier' => 'warga1@desa.test', 'password' => 'Demo@12345'])]);

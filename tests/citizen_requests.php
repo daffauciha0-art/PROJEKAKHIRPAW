@@ -26,6 +26,7 @@ $storedFiles = [];
 $documentIds = [];
 $templateIds = [];
 $signatureIds = [];
+$existingTemplateIds = [];
 $testProgramId = null;
 $request = static function (string $path, ?array $fields = null) use ($baseUrl, $cookie): array {
     $handle = curl_init($baseUrl . $path);
@@ -129,6 +130,7 @@ try {
     $generalType = Database::fetch("SELECT id FROM jenis_surat WHERE kode = 'SKD' AND aktif = 1 LIMIT 1");
     $specialType = Database::fetch("SELECT id FROM jenis_surat WHERE kode = 'PINDAH' AND aktif = 1 LIMIT 1");
     $assert($user && $foreignSubject && $generalType && $specialType, 'Data demo A2 belum tersedia; jalankan migrasi dan seeder.');
+    $existingTemplateIds = array_map(static fn (array $row): int => (int) $row['id'], Database::fetchAll('SELECT id FROM template_surat'));
     $testProgramCode = 'TST-' . strtoupper(bin2hex(random_bytes(5)));
     Database::query("INSERT INTO program_bansos (kode, nama, deskripsi, jenis_bantuan, periode_nama, tahun, kuota, buka_at, tutup_at, status) VALUES (:kode, 'Program Tes Integrasi', 'Data sementara untuk tes A2.', 'tunai', 'Tes', 2026, 10, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 1 DAY), 'dibuka')", ['kode' => $testProgramCode]);
     $testProgramId = (int) Database::connection()->lastInsertId();
@@ -141,14 +143,22 @@ try {
     $assert($status === 302, 'Login warga demo gagal.');
 
     $beforeCount = (int) (Database::fetch('SELECT COUNT(*) AS jumlah FROM pengajuan_surat WHERE pemohon_user_id = :id', ['id' => $user['id']])['jumlah'] ?? 0);
-    [$status, $formPage] = $request('/warga/surat/ajukan-umum');
-    $assert(str_contains($formPage, 'data-letter-application-form') && str_contains($formPage, 'data-letter-requirements'), 'Form pengajuan tidak menyatukan kontrol persyaratan berkas.');
+    [$status, $formPage] = $request('/warga/surat/ajukan-umum?kode=SKD');
+    $assert(str_contains($formPage, 'data-letter-application-form') && str_contains($formPage, 'data-letter-fields') && str_contains($formPage, 'data-letter-requirements') && !str_contains($formPage, 'nama_pasangan'), 'Form pengajuan tidak menampilkan field dinamis sesuai jenis surat.');
+    $assert(preg_match('/<option value="' . (int) $generalType['id'] . '"[^>]*selected/', $formPage) === 1, 'Kode SKD dari katalog tidak otomatis terpilih pada formulir.');
+    foreach (['nama', 'nik', 'tempat-lahir', 'tanggal-lahir', 'jenis-kelamin', 'agama', 'alamat'] as $identityField) {
+        $assert(preg_match('/<(?:input|textarea)\b[^>]*data-resident-value="' . preg_quote($identityField, '/') . '"[^>]*readonly/', $formPage) === 1, 'Field identitas read-only tidak tampil: ' . $identityField . '.');
+    }
+    $assert(preg_match('/<input type="text" name="pekerjaan" maxlength="150" required>/', $formPage) === 1, 'Pekerjaan tidak tersedia sebagai input manual wajib.');
+    $assert(str_contains($formPage, 'data-tempat-lahir=') && str_contains($formPage, 'data-alamat='), 'Pilihan warga tidak membawa data identitas untuk mengisi otomatis form.');
     $token = $csrf($formPage);
     [$status] = $request('/warga/surat/ajukan-umum', [
         '_csrf' => $token,
         'jenis_surat_id' => $generalType['id'],
         'subjek_penduduk_id' => $foreignSubject['penduduk_id'],
         'keperluan' => 'Tes subjek di luar KK',
+        'pekerjaan' => 'Pekerjaan uji',
+        'tujuan_penggunaan' => 'Validasi data domisili',
     ]);
     $afterRejectedCount = (int) (Database::fetch('SELECT COUNT(*) AS jumlah FROM pengajuan_surat WHERE pemohon_user_id = :id', ['id' => $user['id']])['jumlah'] ?? 0);
     $assert($status === 302 && $afterRejectedCount === $beforeCount, 'Subjek di luar KK tidak ditolak.');
@@ -160,6 +170,8 @@ try {
         'jenis_surat_id' => $generalType['id'],
         'subjek_penduduk_id' => $user['penduduk_id'],
         'keperluan' => 'Keperluan uji integrasi',
+        'pekerjaan' => 'Wiraswasta manual',
+        'tujuan_penggunaan' => 'Pengurusan administrasi',
     ]);
     $assert($status === 302 && preg_match('#Location: /warga/pengajuan/berkas\?id=(\d+)#', $headers, $matches) === 1, 'Draft surat umum gagal dibuat.');
     $letterId = (int) $matches[1];
@@ -199,6 +211,9 @@ try {
         'subjek_penduduk_id' => $user['penduduk_id'],
         'alamat_tujuan' => 'Jalan Uji No. 10',
         'keperluan' => 'Pindah domisili untuk uji integrasi',
+        'pekerjaan' => 'Pekerjaan pindah manual',
+        'alasan_pindah' => 'Pekerjaan',
+        'anggota_pindah' => 'Budi Santoso',
     ];
     foreach ($specialRequirements as $requirement) $specialFields['berkas_' . $requirement['id']] = new CURLFile($pdf, 'application/pdf', 'persyaratan-pindah-' . $requirement['id'] . '.pdf');
     [$status, , $headers] = $request('/warga/surat/ajukan-khusus', $specialFields);
@@ -284,20 +299,31 @@ try {
     $generatedDocument = Database::fetch('SELECT id, template_id FROM dokumen_surat WHERE pengajuan_id = :id ORDER BY versi DESC LIMIT 1', ['id' => $letterId]);
     $assert($generatedDocument !== null, 'Draft surat otomatis tidak dibuat.');
     $documentIds[] = (int) $generatedDocument['id'];
-    $templateIds[] = (int) $generatedDocument['template_id'];
+    if (!in_array((int) $generatedDocument['template_id'], $existingTemplateIds, true)) $templateIds[] = (int) $generatedDocument['template_id'];
     [$status, $draftPage] = $operatorRequest('/operator/pengajuan/draft?id=' . $letterId);
-    $assert($status === 200 && str_contains($draftPage, 'Cetak / Simpan PDF') && str_contains($draftPage, 'Budi Santoso') && str_contains($draftPage, 'data-print'), 'Pratinjau cetak draft tidak menampilkan isi surat otomatis.');
+    $assert($status === 200 && str_contains($draftPage, 'Unduh / Cetak PDF') && str_contains($draftPage, 'Budi Santoso') && str_contains($draftPage, 'Wiraswasta manual') && str_contains($draftPage, 'Keperluan uji integrasi') && str_contains($draftPage, 'data-print'), 'Pratinjau cetak draft tidak menampilkan isi field yang dikirim.');
     [$status, , $headers] = $operatorRequest('/operator/pengajuan/draft?id=' . $letterId, [
         '_csrf' => $csrf($draftPage), 'pengajuan_id' => $letterId,
     ]);
     $assert($status === 302 && str_contains($headers, '/kades/surat'), 'Operator tidak dapat meneruskan draft ke Kepala Desa.');
+
+    $missingFile = Database::fetch('SELECT b.id, ps.nama FROM berkas_surat b JOIN persyaratan_surat ps ON ps.id = b.persyaratan_id WHERE b.pengajuan_id = :id AND ps.wajib = 1 ORDER BY b.id LIMIT 1', ['id' => $specialRequest['id']]);
+    $assert($missingFile !== null, 'Tidak tersedia lampiran wajib untuk tes validasi persetujuan.');
+    Database::query('DELETE FROM berkas_surat WHERE id = :id', ['id' => $missingFile['id']]);
+    [$status, $incompleteReview] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id']);
+    [$status] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id'], [
+        '_csrf' => $csrf($incompleteReview), 'pengajuan_id' => (int) $specialRequest['id'], 'keputusan' => 'setujui', 'kategori' => '', 'keterangan' => '',
+    ]);
+    [$status, $incompleteReview] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id']);
+    $assert($status === 200 && str_contains($incompleteReview, 'Berkas wajib belum lengkap') && str_contains($incompleteReview, (string) $missingFile['nama']), 'Alasan draft tidak dibuat tidak tampil pada halaman keputusan operator.');
+
     [$status, $headLogin] = $headRequest('/login');
     [$status] = $headRequest('/login', ['_csrf' => $csrf($headLogin), 'identifier' => 'kades@desa.test', 'password' => 'Demo@12345']);
     $assert($status === 302, 'Login Kepala Desa demo gagal.');
     [$status, $headQueue] = $headRequest('/kades/surat');
     $assert($status === 200 && str_contains($headQueue, (string) $letterId) && str_contains($headQueue, 'Tinjau'), 'Draft tidak muncul pada antrean tanda tangan Kepala Desa.');
     [$status, $headDetail] = $headRequest('/kades/surat/detail?id=' . $letterId);
-    $assert($status === 200 && str_contains($headDetail, 'Passphrase tanda tangan Kepala Desa') && str_contains($headDetail, 'Budi Santoso'), 'Kepala Desa tidak dapat meninjau draft dan formulir TTD.');
+    $assert($status === 200 && str_contains($headDetail, 'Passphrase tanda tangan Kepala Desa') && str_contains($headDetail, 'Budi Santoso') && str_contains($headDetail, 'Buka / Simpan PDF'), 'Kepala Desa tidak dapat meninjau atau membuka PDF draft.');
     [$status, , $headers] = $headRequest('/kades/surat/detail?id=' . $letterId, [
         '_csrf' => $csrf($headDetail), 'pengajuan_id' => $letterId, 'passphrase' => 'Kades@TTD2026',
     ]);
@@ -308,23 +334,38 @@ try {
     $assert($signedDocument && $signedDocument['status'] === 'final' && $signedDocument['nomor_surat'] !== null && ($signedRequest['status'] ?? '') === 'selesai' && $signature, 'Nomor surat, tanda tangan, atau status selesai tidak tersimpan.');
     $signatureIds[] = (int) $signature['id'];
     [$status, $verifyPage] = $request('/verifikasi?token=' . $tokenMatch[1]);
-    $assert($status === 200 && str_contains($verifyPage, 'Tanda tangan valid') && str_contains($verifyPage, (string) $signedDocument['nomor_surat']), 'Verifikasi publik tidak mengonfirmasi tanda tangan digital.');
+    $assert($status === 200 && str_contains($verifyPage, 'Tanda tangan valid') && str_contains($verifyPage, (string) $signedDocument['nomor_surat']) && str_contains($verifyPage, 'Buka / Simpan sebagai PDF') && str_contains($verifyPage, 'Kembali ke ruang kerja') && str_contains($verifyPage, 'href="/dashboard"'), 'Verifikasi publik tidak menampilkan dokumen atau tautan kembali ke dashboard warga.');
+    [$operatorVerifyStatus, $operatorVerifyPage] = $operatorRequest('/verifikasi?token=' . $tokenMatch[1]);
+    $assert($operatorVerifyStatus === 200 && str_contains($operatorVerifyPage, 'Kembali ke ruang kerja') && str_contains($operatorVerifyPage, 'href="/operator"'), 'Operator kehilangan sesi atau tidak dapat kembali setelah memeriksa keaslian.');
     [$status, $issuedDocuments] = $request('/warga/surat/dokumen');
     $assert($status === 200 && str_contains($issuedDocuments, (string) $signedDocument['nomor_surat']) && str_contains($issuedDocuments, 'Buka surat'), 'Dokumen digital yang sudah terbit tidak muncul pada akun warga.');
     [$status, $issuedDocument] = $request('/warga/surat/dokumen?id=' . $letterId);
-    $assert($status === 200 && str_contains($issuedDocument, 'Cetak / Simpan PDF') && str_contains($issuedDocument, $tokenMatch[1]) && str_contains($issuedDocument, 'Budi Santoso'), 'Pratinjau surat final atau kode verifikasi tidak tersedia bagi pemohon.');
+    $assert($status === 200 && str_contains($issuedDocument, 'Unduh / Cetak PDF') && str_contains($issuedDocument, $tokenMatch[1]) && str_contains($issuedDocument, 'Budi Santoso'), 'Pratinjau surat final atau kode verifikasi tidak tersedia bagi pemohon.');
     [$status, $historyPage] = $request('/warga/pengajuan?periode=minggu&status=selesai');
     $assert($status === 200 && str_contains($historyPage, '7 hari terakhir') && str_contains($historyPage, (string) $letterId), 'Filter histori surat warga tidak menampilkan pengajuan sesuai status/periode.');
     [$status, $trackingPage] = $request('/warga/surat/tracking?id=' . $letterId);
     $assert($status === 200 && str_contains($trackingPage, 'Draft surat dibuat') && str_contains($trackingPage, 'RIWAYAT AKTIVITAS'), 'Linimasa progres surat warga tidak tampil.');
+    [$status, $serviceCatalog] = $request('/warga/surat');
+    $assert($status === 200 && str_contains($serviceCatalog, 'Program bansos yang dibuka') && str_contains($serviceCatalog, 'Bantuan Sosial Desa 2026') && str_contains($serviceCatalog, 'ajukan-umum?kode=SKD'), 'Katalog tidak menampilkan bansos atau tautan SKD yang membawa pilihan jenis surat.');
+    foreach (Database::fetchAll('SELECT kode, kategori FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6') as $catalogType) {
+        $formPath = in_array($catalogType['kategori'], ['nikah', 'pindah'], true) ? '/warga/surat/ajukan-khusus' : '/warga/surat/ajukan-umum';
+        [$typeFormStatus, $typeForm] = $request($formPath . '?kode=' . rawurlencode((string) $catalogType['kode']));
+        $assert($typeFormStatus === 200 && str_contains($typeForm, 'data-letter-code="' . $catalogType['kode'] . '" selected'), 'Jenis surat ' . $catalogType['kode'] . ' tidak otomatis terpilih dari katalog.');
+    }
     [$wargaOperatorStatus] = $request('/operator/pengajuan');
     $assert($wargaOperatorStatus === 403, 'Akses interface operator tidak ditolak untuk role warga.');
+    [$createResidentStatus] = $request('/admin/penduduk/buat');
+    $assert($createResidentStatus === 404, 'Route pembuatan data penduduk admin masih aktif.');
+    [$createResidentPostStatus] = $request('/admin/penduduk/buat', ['_csrf' => $csrf($formPage), 'nik' => '3500000099999999']);
+    $assert($createResidentPostStatus === 404, 'POST pembuatan data penduduk admin masih aktif.');
     [$status, $revisionPage] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id']);
     [$status] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id'], [
         '_csrf' => $csrf($revisionPage), 'pengajuan_id' => (int) $specialRequest['id'], 'keputusan' => 'revisi', 'kategori' => 'ktp_buram', 'keterangan' => 'Unggah ulang foto KTP dengan tulisan terlihat jelas.',
     ]);
     $revisedLetter = Database::fetch('SELECT status, catatan_petugas FROM pengajuan_surat WHERE id = :id', ['id' => $specialRequest['id']]);
     $assert($status === 302 && ($revisedLetter['status'] ?? '') === 'perlu_revisi' && str_contains((string) $revisedLetter['catatan_petugas'], 'Ktp buram'), 'Keputusan revisi operator tidak tercatat dengan kategori dan keterangan.');
+    [$status, $revisionDetail] = $operatorRequest('/operator/pengajuan/detail?id=' . (int) $specialRequest['id']);
+    $assert($status === 200 && str_contains($revisionDetail, 'Catatan operator') && str_contains($revisionDetail, 'Unggah ulang foto KTP'), 'Catatan keputusan tidak tampil pada detail verifikasi operator.');
 
     [$status] = $request('/warga/bansos/daftar', $benefitFields);
     $assert($status === 302, 'Pendaftaran duplikat tidak kembali dengan validasi.');

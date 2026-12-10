@@ -88,6 +88,24 @@ try {
         ];
         $insertLetterType = $pdo->prepare("INSERT IGNORE INTO jenis_surat (kode, nama, kategori, deskripsi, aktif, urutan) VALUES (:kode, :nama, :kategori, 'Layanan surat demo lokal.', 1, 10)");
         $findLetterType = $pdo->prepare('SELECT id FROM jenis_surat WHERE kode = :kode');
+        $updateLetterSchema = $pdo->prepare('UPDATE jenis_surat SET skema_form = :schema WHERE id = :id');
+        $letterFormSchemas = [
+            'SKU' => ['fields' => [['name' => 'nama_usaha', 'label' => 'Nama usaha', 'type' => 'text', 'required' => true], ['name' => 'alamat_usaha', 'label' => 'Alamat usaha', 'type' => 'textarea', 'required' => true], ['name' => 'bidang_usaha', 'label' => 'Bidang usaha', 'type' => 'text', 'required' => true]]],
+            'SKTM' => ['fields' => [['name' => 'penghasilan', 'label' => 'Penghasilan keluarga per bulan (rupiah)', 'type' => 'number', 'required' => true], ['name' => 'jumlah_tanggungan', 'label' => 'Jumlah tanggungan', 'type' => 'number', 'required' => true]]],
+            'NIKAH' => ['fields' => [['name' => 'nama_pasangan', 'label' => 'Nama calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'nik_pasangan', 'label' => 'NIK calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'tempat_lahir_pasangan', 'label' => 'Tempat lahir calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'tanggal_lahir_pasangan', 'label' => 'Tanggal lahir calon pasangan', 'type' => 'date', 'required' => true], ['name' => 'agama_pasangan', 'label' => 'Agama calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'pekerjaan_pasangan', 'label' => 'Pekerjaan calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'alamat_pasangan', 'label' => 'Alamat calon pasangan', 'type' => 'textarea', 'required' => true]]],
+            'PINDAH' => ['fields' => [['name' => 'alamat_tujuan', 'label' => 'Alamat tujuan pindah', 'type' => 'textarea', 'required' => true], ['name' => 'alasan_pindah', 'label' => 'Alasan pindah', 'type' => 'textarea', 'required' => true], ['name' => 'anggota_pindah', 'label' => 'Anggota keluarga yang ikut pindah', 'type' => 'text', 'required' => true]]],
+        ];
+        $letterTemplates = [
+            'SKD' => '<article><h1>SURAT KETERANGAN DOMISILI</h1><p>Nomor: {{kode_surat}}</p><p>Nama: {{nama}}</p><p>NIK: {{nik}}</p><p>Tempat / tanggal lahir: {{tempat_lahir}}, {{tanggal_lahir}}</p><p>Jenis kelamin: {{jenis_kelamin}}</p><p>Agama: {{agama}}</p><p>Pekerjaan: {{pekerjaan}}</p><p>Alamat: {{alamat}}</p><p>Surat keterangan ini dibuat untuk keperluan {{keperluan}} dan dapat dipergunakan sebagaimana mestinya.</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>________________________</b></div></article>',
+            'SKU' => '<article><h1>SURAT KETERANGAN USAHA</h1><p>Nomor: {{kode_surat}}</p><p>Nama pemilik: {{nama}}</p><p>NIK: {{nik}}</p><p>Tempat / tanggal lahir: {{tempat_lahir}}, {{tanggal_lahir}}</p><p>Jenis kelamin: {{jenis_kelamin}}</p><p>Agama: {{agama}}</p><p>Pekerjaan: {{pekerjaan}}</p><p>Alamat pemilik: {{alamat}}</p><p>Nama usaha: {{field:nama_usaha}}</p><p>Alamat usaha: {{field:alamat_usaha}}</p><p>Bidang usaha: {{field:bidang_usaha}}</p><p>Keperluan: {{keperluan}}</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>________________________</b></div></article>',
+            'SKTM' => '<article><h1>SURAT KETERANGAN TIDAK MAMPU</h1><p>Nomor: {{kode_surat}}</p><p>Nama: {{nama}}</p><p>NIK: {{nik}}</p><p>Tempat / tanggal lahir: {{tempat_lahir}}, {{tanggal_lahir}}</p><p>Jenis kelamin: {{jenis_kelamin}}</p><p>Agama: {{agama}}</p><p>Pekerjaan: {{pekerjaan}}</p><p>Alamat: {{alamat}}</p><p>Penghasilan keluarga per bulan: {{field:penghasilan}}</p><p>Jumlah tanggungan: {{field:jumlah_tanggungan}}</p><p>Surat keterangan ini dibuat untuk keperluan {{keperluan}} dan dapat dipergunakan sebagaimana mestinya.</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>________________________</b></div></article>',
+            'NIKAH' => '<article><h1>SURAT PENGANTAR NIKAH</h1><p>Nomor: {{kode_surat}}</p><h2>I. DATA CALON PENGANTIN</h2><p>Nama: {{nama}}</p><p>NIK: {{nik}}</p><p>Tempat / tanggal lahir: {{tempat_lahir}}, {{tanggal_lahir}}</p><p>Jenis kelamin: {{jenis_kelamin}}</p><p>Agama: {{agama}}</p><p>Pekerjaan: {{pekerjaan}}</p><p>Alamat: {{alamat}}</p><h2>II. DATA CALON PASANGAN</h2><p>Nama: {{field:nama_pasangan}}</p><p>NIK: {{field:nik_pasangan}}</p><p>Tempat / tanggal lahir: {{field:tempat_lahir_pasangan}}, {{field:tanggal_lahir_pasangan}}</p><p>Agama: {{field:agama_pasangan}}</p><p>Pekerjaan: {{field:pekerjaan_pasangan}}</p><p>Alamat: {{field:alamat_pasangan}}</p><p>Demikian surat pengantar ini dibuat untuk dipergunakan sebagaimana mestinya.</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>________________________</b></div></article>',
+            'PINDAH' => '<article><h1>SURAT KETERANGAN PINDAH</h1><p>Nomor: {{kode_surat}}</p><p>Nama: {{nama}}</p><p>NIK: {{nik}}</p><p>Tempat / tanggal lahir: {{tempat_lahir}}, {{tanggal_lahir}}</p><p>Jenis kelamin: {{jenis_kelamin}}</p><p>Agama: {{agama}}</p><p>Pekerjaan: {{pekerjaan}}</p><p>Alamat asal: {{alamat}}</p><p>Alamat tujuan: {{field:alamat_tujuan}}</p><p>Alasan pindah: {{field:alasan_pindah}}</p><p>Anggota keluarga yang ikut: {{field:anggota_pindah}}</p><p>Keperluan: {{keperluan}}</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>________________________</b></div></article>',
+        ];
+        $latestTemplate = $pdo->prepare('SELECT id, versi FROM template_surat WHERE jenis_surat_id = :id ORDER BY versi DESC LIMIT 1');
+        $disableTemplates = $pdo->prepare('UPDATE template_surat SET aktif = 0 WHERE jenis_surat_id = :id');
+        $updateTemplate = $pdo->prepare('UPDATE template_surat SET judul = :title, konten_html = :content, aktif = 1 WHERE id = :id');
+        $insertTemplate = $pdo->prepare('INSERT INTO template_surat (jenis_surat_id, versi, judul, konten_html, aktif) VALUES (:type_id, :version, :title, :content, 1)');
         $findLetterRequirement = $pdo->prepare('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :jenis_id AND nama = :nama LIMIT 1');
         $legacyRequirement = $pdo->prepare("SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :jenis_id AND nama = 'Identitas pendukung' ORDER BY id LIMIT 1");
         $updateLetterRequirement = $pdo->prepare('UPDATE persyaratan_surat SET nama = :nama, deskripsi = :deskripsi, urutan = :urutan WHERE id = :id');
@@ -96,6 +114,16 @@ try {
             $insertLetterType->execute(['kode' => $typeCode, 'nama' => $typeName, 'kategori' => $category]);
             $findLetterType->execute(['kode' => $typeCode]);
             $typeId = (int) $findLetterType->fetchColumn();
+            $updateLetterSchema->execute(['schema' => json_encode($letterFormSchemas[$typeCode] ?? ['fields' => []], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), 'id' => $typeId]);
+            $disableTemplates->execute(['id' => $typeId]);
+            $latestTemplate->execute(['id' => $typeId]);
+            $template = $latestTemplate->fetch();
+            $templateTitle = 'Template ' . $typeName;
+            if ($template) {
+                $updateTemplate->execute(['id' => $template['id'], 'title' => $templateTitle, 'content' => $letterTemplates[$typeCode]]);
+            } else {
+                $insertTemplate->execute(['type_id' => $typeId, 'version' => 1, 'title' => $templateTitle, 'content' => $letterTemplates[$typeCode]]);
+            }
             $legacyRequirement->execute(['jenis_id' => $typeId]);
             $legacyId = $legacyRequirement->fetchColumn();
             foreach ($requirements as $index => $requirementName) {

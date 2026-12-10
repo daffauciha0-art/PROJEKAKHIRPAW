@@ -236,6 +236,9 @@ if ($path === '/verifikasi' && $method === 'GET') {
         $content .= '<div class="alert alert--' . ($valid ? 'success' : 'error') . '" role="status"><b>' . ($valid ? 'Tanda tangan valid' : 'Tanda tangan tidak valid') . '</b><p>' . ($valid ? 'Hash dokumen cocok dengan tanda tangan digital yang tersimpan.' : 'Hash atau tanda tangan tidak cocok; jangan gunakan dokumen ini sebagai surat resmi.') . '</p></div><div class="table-scroll"><table class="data-table"><tbody>';
         foreach (['Nomor surat' => $record['nomor_surat'], 'Kode pengajuan' => $record['nomor_tiket'], 'Pemohon' => $record['nama_pemohon'], 'Jenis surat' => $record['jenis_surat'], 'Waktu tanda tangan' => $record['ditandatangani_at']] as $label => $value) $content .= '<tr><th>' . e($label) . '</th><td>' . e((string) $value) . '</td></tr>';
         $content .= '</tbody></table></div>';
+        if ($valid) {
+            $content .= '<div class="panel-heading"><div><span class="eyebrow">DOKUMEN TERVERIFIKASI</span><h2>Surat digital</h2></div><button class="button button--primary" type="button" data-print>Buka / Simpan sebagai PDF</button></div><article class="letter-paper">' . (string) $record['konten_html'] . '</article>';
+        }
     }
     $content .= '</section>';
     render_page('Verifikasi Surat', $content, 'public');
@@ -319,7 +322,7 @@ foreach ($interfaceCatalog as $interfaceId => $interface) {
     $interface['id'] = $interfaceId;
     $interfacesByPath[$interface['path']] = $interface;
 }
-if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar', '/lupa-password', '/verifikasi-otp', '/bantuan', '/verifikasi', '/admin/penduduk', '/admin/penduduk/buat'], true) && preg_match('#^/admin/penduduk/\d+/(ubah|hapus)$#', $path) !== 1) {
+if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar', '/lupa-password', '/verifikasi-otp', '/bantuan', '/verifikasi', '/admin/penduduk'], true) && preg_match('#^/admin/penduduk/\d+/(ubah|hapus)$#', $path) !== 1) {
     $interface = $interfacesByPath[$path];
     $user = current_user();
     if ($interface['role'] !== null && $interface['role'] !== 'any' && !$user) {
@@ -544,12 +547,18 @@ if ($path === '/admin/penduduk' && $method === 'GET') {
         $rowsHtml .= '<tr><td>' . e(substr($row['nik'], 0, 4) . '********' . substr($row['nik'], -4)) . '</td><td>' . e($row['nama']) . '</td><td>' . e($row['jenis_kelamin']) . '</td><td>' . e($row['tanggal_lahir']) . '</td><td>' . e(substr($row['no_kk'], 0, 4) . '********' . substr($row['no_kk'], -4)) . '</td><td>' . e($row['rt']) . '</td><td>' . e($row['status_hidup']) . '</td></tr>';
     }
     if ($rowsHtml === '') $rowsHtml = '<tr><td colspan="7">Belum ada data penduduk.</td></tr>';
-    $content = '<div class="workspace"><main class="workspace-main"><div class="workspace-content"><header class="workspace-topline"><div><span class="eyebrow">SUPER ADMIN / A6.2</span><h1>Master Data Kependudukan</h1><p>Menampilkan ' . count($result['data']) . ' dari ' . $result['total'] . ' penduduk.</p></div></header><section class="data-panel interface-panel"><form class="table-toolbar" method="get"><label class="field"><span class="sr-only">Cari penduduk</span><input name="q" value="' . e(Request::query('q', '')) . '" placeholder="Cari NIK, nama, atau No. KK"></label><button class="button button--secondary" type="submit">Cari</button><a class="button button--primary" href="' . e(url('admin/penduduk/buat')) . '">Tambah penduduk</a></form><div class="table-scroll"><table class="data-table"><thead><tr><th>NIK</th><th>Nama</th><th>JK</th><th>Tanggal lahir</th><th>No. KK</th><th>RT</th><th>Status</th></tr></thead><tbody>' . $rowsHtml . '</tbody></table></div></section></div></main></div>';
+    $content = '<div class="workspace"><main class="workspace-main"><div class="workspace-content"><header class="workspace-topline"><div><span class="eyebrow">SUPER ADMIN / A6.2</span><h1>Master Data Kependudukan</h1><p>Menampilkan ' . count($result['data']) . ' dari ' . $result['total'] . ' penduduk.</p></div></header><section class="data-panel interface-panel"><form class="table-toolbar" method="get"><label class="field"><span class="sr-only">Cari penduduk</span><input name="q" value="' . e(Request::query('q', '')) . '" placeholder="Cari NIK, nama, atau No. KK"></label><button class="button button--secondary" type="submit">Cari</button></form><div class="table-scroll"><table class="data-table"><thead><tr><th>NIK</th><th>Nama</th><th>JK</th><th>Tanggal lahir</th><th>No. KK</th><th>RT</th><th>Status</th></tr></thead><tbody>' . $rowsHtml . '</tbody></table></div></section></div></main></div>';
     render_page('Master Data Kependudukan', $content, 'app');
     exit;
 }
 
-if ($path === '/admin/penduduk/buat' || preg_match('#^/admin/penduduk/\d+/ubah$#', $path) === 1) {
+if ($path === '/admin/penduduk/buat') {
+    http_response_code(404);
+    render_error('Halaman tidak ditemukan', 'Data penduduk baru dicatat melalui pendaftaran warga.');
+    exit;
+}
+
+if (preg_match('#^/admin/penduduk/\d+/ubah$#', $path) === 1) {
     $user = current_user();
     if (!$user) {
         Session::flash('error', 'Silakan masuk untuk melanjutkan.');
@@ -565,14 +574,14 @@ if ($path === '/admin/penduduk/buat' || preg_match('#^/admin/penduduk/\d+/ubah$#
         $editId = preg_match('#^/admin/penduduk/(\d+)/ubah$#', $path, $editMatch) === 1 ? (int) $editMatch[1] : 0;
         $record = $editId > 0 ? Penduduk::find($editId) : [];
         $record ??= [];
-        $formAction = $editId > 0 ? 'admin/penduduk/' . $editId . '/ubah' : 'admin/penduduk/buat';
-        $content = '<div class="workspace"><main class="workspace-main"><div class="workspace-content"><header class="workspace-topline"><div><span class="eyebrow">SUPER ADMIN / A6.2</span><h1>' . ($editId > 0 ? 'Ubah data penduduk' : 'Tambah penduduk') . '</h1></div></header><section class="data-panel interface-panel"><form class="interface-form" method="post" action="' . e(url($formAction)) . '">' . csrf_field() . '<label class="field"><span>NIK (16 digit)</span><input name="nik" value="' . e($record['nik'] ?? '') . '" inputmode="numeric" pattern="[0-9]{16}" maxlength="16" required></label><label class="field"><span>ID Kartu Keluarga</span><input type="number" name="kk_id" value="' . e($record['kk_id'] ?? '') . '" min="1" required></label><label class="field"><span>Nama lengkap</span><input name="nama" value="' . e($record['nama'] ?? '') . '" maxlength="150" required></label><label class="field"><span>Jenis kelamin</span><select name="jenis_kelamin"><option value="L"' . (($record['jenis_kelamin'] ?? '') === 'L' ? ' selected' : '') . '>Laki-laki</option><option value="P"' . (($record['jenis_kelamin'] ?? '') === 'P' ? ' selected' : '') . '>Perempuan</option></select></label><label class="field"><span>Tanggal lahir</span><input type="date" name="tanggal_lahir" value="' . e($record['tanggal_lahir'] ?? '') . '" required></label><label class="field"><span>Tempat lahir</span><input name="tempat_lahir" value="' . e($record['tempat_lahir'] ?? '') . '"></label><label class="field"><span>Pekerjaan</span><input name="pekerjaan" value="' . e($record['pekerjaan'] ?? '') . '"></label><button class="button button--primary" type="submit">Simpan data</button></form></section></div></main></div>';
+        $formAction = 'admin/penduduk/' . $editId . '/ubah';
+        $content = '<div class="workspace"><main class="workspace-main"><div class="workspace-content"><header class="workspace-topline"><div><span class="eyebrow">SUPER ADMIN / A6.2</span><h1>Ubah data penduduk</h1></div></header><section class="data-panel interface-panel"><form class="interface-form" method="post" action="' . e(url($formAction)) . '">' . csrf_field() . '<label class="field"><span>NIK (16 digit)</span><input name="nik" value="' . e($record['nik'] ?? '') . '" inputmode="numeric" pattern="[0-9]{16}" maxlength="16" required></label><label class="field"><span>ID Kartu Keluarga</span><input type="number" name="kk_id" value="' . e($record['kk_id'] ?? '') . '" min="1" required></label><label class="field"><span>Nama lengkap</span><input name="nama" value="' . e($record['nama'] ?? '') . '" maxlength="150" required></label><label class="field"><span>Jenis kelamin</span><select name="jenis_kelamin"><option value="L"' . (($record['jenis_kelamin'] ?? '') === 'L' ? ' selected' : '') . '>Laki-laki</option><option value="P"' . (($record['jenis_kelamin'] ?? '') === 'P' ? ' selected' : '') . '>Perempuan</option></select></label><label class="field"><span>Tanggal lahir</span><input type="date" name="tanggal_lahir" value="' . e($record['tanggal_lahir'] ?? '') . '" required></label><label class="field"><span>Tempat lahir</span><input name="tempat_lahir" value="' . e($record['tempat_lahir'] ?? '') . '"></label><label class="field"><span>Pekerjaan</span><input name="pekerjaan" value="' . e($record['pekerjaan'] ?? '') . '"></label><button class="button button--primary" type="submit">Simpan perubahan</button></form></section></div></main></div>';
         render_page('Form Data Penduduk', $content, 'app');
         exit;
     }
 }
 
-if ($path === '/admin/penduduk/buat' && $method === 'POST' || preg_match('#^/admin/penduduk/(\d+)/ubah$#', $path, $editPostMatch) === 1 && $method === 'POST') {
+if (preg_match('#^/admin/penduduk/(\d+)/ubah$#', $path, $editPostMatch) === 1 && $method === 'POST') {
     $user = current_user();
     if (!$user) {
         Session::flash('error', 'Silakan masuk untuk melanjutkan.');
@@ -604,24 +613,16 @@ if ($path === '/admin/penduduk/buat' && $method === 'POST' || preg_match('#^/adm
     $family = $data['kk_id'] > 0 ? Database::fetch('SELECT id FROM kartu_keluarga WHERE id = :id AND deleted_at IS NULL', ['id' => $data['kk_id']]) : null;
     if (!$valid || !$family) {
         Session::flash('error', 'Periksa kembali NIK, KK, nama, jenis kelamin, dan tanggal lahir.');
-        header('Location: ' . url($recordId ? 'admin/penduduk/' . $recordId . '/ubah' : 'admin/penduduk/buat'));
+        header('Location: ' . url('admin/penduduk/' . $recordId . '/ubah'));
         exit;
     }
     try {
         Database::transaction(static function () use ($data, $recordId, $user): void {
-            if ($recordId > 0) {
-                $before = Penduduk::find($recordId);
-                if (!$before) throw new RuntimeException('Data penduduk tidak ditemukan.');
-                Penduduk::update($recordId, $data);
-                $action = 'penduduk.update';
-                $entityId = $recordId;
-            } else {
-                $before = null;
-                $entityId = Penduduk::create($data);
-                $action = 'penduduk.create';
-            }
+            $before = Penduduk::find($recordId);
+            if (!$before) throw new RuntimeException('Data penduduk tidak ditemukan.');
+            Penduduk::update($recordId, $data);
             Database::query('INSERT INTO audit_log (user_id, peran, aksi, entitas, entitas_id, deskripsi, data_sebelum, data_sesudah, ip, user_agent) VALUES (:user, :role, :action, :entity, :entity_id, :description, :before, :after, :ip, :agent)', [
-                'user' => $user['id'], 'role' => 'super_admin', 'action' => $action, 'entity' => 'penduduk', 'entity_id' => $entityId,
+                'user' => $user['id'], 'role' => 'super_admin', 'action' => 'penduduk.update', 'entity' => 'penduduk', 'entity_id' => $recordId,
                 'description' => 'Data kependudukan disimpan.', 'before' => $before ? json_encode($before, JSON_THROW_ON_ERROR) : null,
                 'after' => json_encode($data, JSON_THROW_ON_ERROR), 'ip' => Request::ip(), 'agent' => Request::userAgent(),
             ]);
@@ -631,7 +632,7 @@ if ($path === '/admin/penduduk/buat' && $method === 'POST' || preg_match('#^/adm
         exit;
     } catch (Throwable) {
         Session::flash('error', 'Data tidak tersimpan. Pastikan NIK belum digunakan dan data KK valid.');
-        header('Location: ' . url($recordId ? 'admin/penduduk/' . $recordId . '/ubah' : 'admin/penduduk/buat'));
+        header('Location: ' . url('admin/penduduk/' . $recordId . '/ubah'));
         exit;
     }
 }

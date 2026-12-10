@@ -39,15 +39,46 @@ function citizen_letter_application_form(array $interface, int $userId, array $c
     } catch (\Throwable) { $types = []; $members = []; }
     $error = flash('error');
     $success = flash('success');
+    $selectedCode = strtoupper(trim((string) \App\Core\Request::query('kode', '')));
     $action = ltrim((string) $interface['path'], '/');
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">FORMULIR PENGAJUAN</span><h3>' . e((string) $interface['title']) . '</h3></div></div>';
     if ($error) $body .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
     if ($success) $body .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
     $body .= '<form class="interface-form" method="post" enctype="multipart/form-data" action="' . e(url($action)) . '" data-letter-application-form>' . csrf_field() . '<label class="field"><span>Jenis surat</span><select name="jenis_surat_id" required data-letter-type-select><option value="">Pilih jenis surat</option>';
-    foreach ($types as $type) $body .= '<option value="' . (int) $type['id'] . '">' . e((string) $type['kode'] . ' · ' . $type['nama']) . '</option>';
-    $body .= '</select></label><label class="field"><span>Nama warga dalam surat</span><select name="subjek_penduduk_id" required><option value="">Pilih anggota keluarga</option>';
-    foreach ($members as $member) $body .= '<option value="' . (int) $member['id'] . '">' . e((string) $member['nama'] . ' · ' . substr((string) $member['nik'], 0, 4) . '********' . substr((string) $member['nik'], -4)) . '</option>';
-    $body .= '</select></label><label class="field"><span>Nama calon pasangan (surat nikah)</span><input type="text" name="nama_pasangan"></label><label class="field"><span>Alamat tujuan (surat pindah)</span><textarea name="alamat_tujuan" rows="3"></textarea></label><label class="field"><span>Keperluan surat</span><textarea name="keperluan" rows="4" required></textarea></label><label class="field"><span>Catatan tambahan</span><textarea name="catatan" rows="3"></textarea></label><fieldset class="letter-requirement-groups"><legend>Persyaratan berkas</legend>';
+    foreach ($types as $type) $body .= '<option value="' . (int) $type['id'] . '" data-letter-code="' . e((string) $type['kode']) . '"' . ($selectedCode !== '' && hash_equals($selectedCode, (string) $type['kode']) ? ' selected' : '') . '>' . e((string) $type['kode'] . ' · ' . $type['nama']) . '</option>';
+    $body .= '</select></label><label class="field"><span>Pilih warga dalam Kartu Keluarga</span><select name="subjek_penduduk_id" required data-resident-select><option value="">Pilih anggota keluarga</option>';
+    foreach ($members as $member) {
+        $body .= '<option value="' . (int) $member['id'] . '" data-nama="' . e((string) $member['nama']) . '" data-nik="' . e((string) $member['nik']) . '" data-tempat-lahir="' . e((string) ($member['tempat_lahir'] ?? '')) . '" data-tanggal-lahir="' . e((string) ($member['tanggal_lahir'] ?? '')) . '" data-jenis-kelamin="' . e((string) ($member['jenis_kelamin'] ?? '')) . '" data-agama="' . e((string) ($member['agama'] ?? '')) . '" data-pekerjaan="' . e((string) ($member['pekerjaan'] ?? '')) . '" data-alamat="' . e((string) ($member['alamat'] ?? '')) . '">' . e((string) $member['nama'] . ' · ' . substr((string) $member['nik'], 0, 4) . '********' . substr((string) $member['nik'], -4)) . '</option>';
+    }
+    $body .= '</select></label><fieldset class="resident-details"><legend>Identitas sesuai data kependudukan</legend><div class="resident-details__grid">';
+    foreach ([
+        'nama' => ['Nama', 'text'],
+        'nik' => ['NIK', 'text'],
+        'tempat-lahir' => ['Tempat lahir', 'text'],
+        'tanggal-lahir' => ['Tanggal lahir', 'date'],
+        'jenis-kelamin' => ['Jenis kelamin', 'text'],
+        'agama' => ['Agama', 'text'],
+    ] as $key => [$label, $fieldType]) {
+        $body .= '<label class="field"><span>' . e($label) . '</span><input type="' . e($fieldType) . '" data-resident-value="' . e($key) . '" readonly></label>';
+    }
+    $body .= '<label class="field resident-details__address"><span>Alamat</span><textarea data-resident-value="alamat" rows="2" readonly></textarea></label></div></fieldset><label class="field"><span>Pekerjaan (isi manual)</span><input type="text" name="pekerjaan" maxlength="150" required></label><label class="field"><span>Keperluan surat</span><textarea name="keperluan" rows="4" required></textarea></label><div class="letter-dynamic-fields">';
+    foreach ($types as $type) {
+        if ($type['fields'] === []) continue;
+        $body .= '<fieldset class="letter-fields" data-letter-fields="' . (int) $type['id'] . '" disabled><legend>Data ' . e((string) $type['nama']) . '</legend>';
+        foreach ($type['fields'] as $field) {
+            if (!is_array($field) || !isset($field['name'], $field['label'])) continue;
+            $fieldName = (string) $field['name'];
+            $fieldType = in_array($field['type'] ?? 'text', ['text', 'number', 'date', 'email', 'tel', 'textarea'], true) ? (string) ($field['type'] ?? 'text') : 'text';
+            $required = !empty($field['required']) ? ' required' : '';
+            $body .= '<label class="field"><span>' . e((string) $field['label']) . ($required !== '' ? ' (wajib)' : '') . '</span>';
+            $body .= $fieldType === 'textarea'
+                ? '<textarea name="' . e($fieldName) . '" rows="3"' . $required . '></textarea>'
+                : '<input type="' . e($fieldType) . '" name="' . e($fieldName) . '"' . ($fieldType === 'number' ? ' min="0" step="any"' : '') . $required . '>';
+            $body .= '</label>';
+        }
+        $body .= '</fieldset>';
+    }
+    $body .= '</div><fieldset class="letter-requirement-groups"><legend>Persyaratan berkas</legend>';
     foreach ($types as $type) {
         $requirements = \App\Services\CitizenRequestService::letterTypeRequirements((int) $type['id']);
         $body .= '<fieldset class="letter-requirements" data-letter-requirements="' . (int) $type['id'] . '" disabled><legend>' . e((string) $type['nama']) . '</legend>';
@@ -58,20 +89,24 @@ function citizen_letter_application_form(array $interface, int $userId, array $c
         }
         $body .= '</fieldset>';
     }
-    $body .= '</fieldset><p class="form-note">Persyaratan menyesuaikan jenis surat. Unggah PDF, JPG, atau PNG; jika belum lengkap, draft tersimpan dan dapat dilanjutkan dari menu Upload Berkas.</p><button class="button button--primary" type="submit">Kirim pengajuan</button></form></section>';
+    $body .= '</fieldset><p class="form-note">Isian dan persyaratan berubah mengikuti jenis surat. Setelah data lengkap, pengajuan diproses operator dan hasil akhirnya tersedia sebagai PDF setelah ditandatangani Kepala Desa.</p><button class="button button--primary" type="submit">Kirim pengajuan</button></form></section>';
     return $body;
 }
 
 function citizen_letter_catalog(array $interface, callable $loadRows): string
 {
     $types = $loadRows(static fn (): array => \App\Services\CitizenRequestService::letterCatalog());
+    $programs = $loadRows(static fn (): array => \App\Services\CitizenRequestService::openPrograms());
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">KATALOG LAYANAN</span><h3>Jenis surat tersedia</h3></div><span class="record-count">' . count($types) . ' / 6</span></div><p class="form-note">Pengajuan di luar enam layanan katalog dilakukan langsung di kantor desa.</p>';
-    if ($types === []) return $body . '<div class="empty-state"><b>Belum ada jenis surat aktif.</b></div></section>';
     $body .= '<div class="interface-links">';
     foreach ($types as $type) {
         $path = in_array($type['kategori'], ['nikah', 'pindah'], true) ? 'warga/surat/ajukan-khusus' : 'warga/surat/ajukan-umum';
-        $body .= '<a class="interface-link" href="' . e(url($path)) . '"><span class="interface-link__id">' . e((string) $type['kode']) . '</span><span><b>' . e((string) $type['nama']) . '</b><small>' . e(ucfirst((string) $type['kategori'])) . ' · persyaratan mengikuti jenis layanan</small></span><span aria-hidden="true">→</span></a>';
+        $body .= '<a class="interface-link" href="' . e(url($path . '?kode=' . rawurlencode((string) $type['kode']))) . '"><span class="interface-link__id">' . e((string) $type['kode']) . '</span><span><b>' . e((string) $type['nama']) . '</b><small>' . e(ucfirst((string) $type['kategori'])) . ' · persyaratan mengikuti jenis layanan</small></span><span aria-hidden="true">→</span></a>';
     }
+    $body .= '</div><div class="panel-heading"><div><span class="eyebrow">BANTUAN SOSIAL</span><h3>Program bansos yang dibuka</h3></div></div>';
+    if ($programs === []) return $body . '<p class="form-note">Belum ada program bansos yang sedang dibuka.</p></section>';
+    $body .= '<div class="interface-links">';
+    foreach ($programs as $program) $body .= '<a class="interface-link" href="' . e(url('warga/bansos/daftar')) . '"><span class="interface-link__id">BS</span><span><b>' . e((string) $program['nama']) . '</b><small>Program bantuan sosial · daftar sekarang</small></span><span aria-hidden="true">→</span></a>';
     return $body . '</div></section>';
 }
 
@@ -128,7 +163,7 @@ function citizen_issued_documents(array $interface, int $userId): string
     if ($requestId > 0) {
         try { $document = \App\Services\CitizenRequestService::citizenIssuedLetter($userId, $requestId); } catch (\Throwable) { $document = null; }
         if (!$document) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Surat final tidak ditemukan atau belum ditandatangani.</b><a class="text-link" href="' . e(url('warga/surat/dokumen')) . '">Kembali ke daftar dokumen</a></div></section>';
-        return '<section class="data-panel interface-panel draft-preview"><div class="panel-heading"><div><span class="eyebrow">SURAT DIGITAL · TERVERIFIKASI</span><h3>' . e((string) $document['nomor_surat']) . '</h3><small>Kode pengajuan ' . e((string) $document['nomor_tiket']) . ' · ' . e((string) $document['ditandatangani_at']) . '</small></div><button class="button button--primary" type="button" data-print>Cetak / Simpan PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article><p class="form-note">Kode verifikasi ' . e((string) $document['verify_token']) . '</p></section>';
+        return '<section class="data-panel interface-panel draft-preview"><div class="panel-heading"><div><span class="eyebrow">SURAT DIGITAL · TERVERIFIKASI</span><h3>' . e((string) $document['nomor_surat']) . '</h3><small>Kode pengajuan ' . e((string) $document['nomor_tiket']) . ' · ' . e((string) $document['ditandatangani_at']) . '</small></div><button class="button button--primary" type="button" data-print>Unduh / Cetak PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article><p class="form-note">Pilih “Simpan sebagai PDF” pada dialog cetak. Kode verifikasi: ' . e((string) $document['verify_token']) . '</p></section>';
     }
     try { $rows = \App\Services\CitizenRequestService::citizenIssuedLetters($userId); } catch (\Throwable) { $rows = []; }
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DOKUMEN DIGITAL</span><h3>Surat yang telah diterbitkan</h3></div><span class="record-count">' . count($rows) . ' surat</span></div>';

@@ -27,9 +27,26 @@ final class CitizenRequestService
 
     public static function letterCatalog(): array
     {
-        return Database::fetchAll(
-            'SELECT id, kode, nama, kategori FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6'
+        $types = Database::fetchAll(
+            'SELECT id, kode, nama, kategori, skema_form FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6'
         );
+        foreach ($types as &$type) {
+            $schema = json_decode((string) ($type['skema_form'] ?? ''), true);
+            $type['fields'] = is_array($schema['fields'] ?? null) ? $schema['fields'] : self::defaultLetterFields((string) $type['kode']);
+        }
+        unset($type);
+        return $types;
+    }
+
+    private static function defaultLetterFields(string $code): array
+    {
+        return match ($code) {
+            'SKU' => [['name' => 'nama_usaha', 'label' => 'Nama usaha', 'type' => 'text', 'required' => true], ['name' => 'alamat_usaha', 'label' => 'Alamat usaha', 'type' => 'textarea', 'required' => true], ['name' => 'bidang_usaha', 'label' => 'Bidang usaha', 'type' => 'text', 'required' => true]],
+            'SKTM' => [['name' => 'penghasilan', 'label' => 'Penghasilan keluarga per bulan (rupiah)', 'type' => 'number', 'required' => true], ['name' => 'jumlah_tanggungan', 'label' => 'Jumlah tanggungan', 'type' => 'number', 'required' => true]],
+            'NIKAH' => [['name' => 'nama_pasangan', 'label' => 'Nama calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'nik_pasangan', 'label' => 'NIK calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'tempat_lahir_pasangan', 'label' => 'Tempat lahir calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'tanggal_lahir_pasangan', 'label' => 'Tanggal lahir calon pasangan', 'type' => 'date', 'required' => true], ['name' => 'agama_pasangan', 'label' => 'Agama calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'pekerjaan_pasangan', 'label' => 'Pekerjaan calon pasangan', 'type' => 'text', 'required' => true], ['name' => 'alamat_pasangan', 'label' => 'Alamat calon pasangan', 'type' => 'textarea', 'required' => true]],
+            'PINDAH' => [['name' => 'alamat_tujuan', 'label' => 'Alamat tujuan pindah', 'type' => 'textarea', 'required' => true], ['name' => 'alasan_pindah', 'label' => 'Alasan pindah', 'type' => 'textarea', 'required' => true], ['name' => 'anggota_pindah', 'label' => 'Anggota keluarga yang ikut pindah', 'type' => 'text', 'required' => true]],
+            default => [],
+        };
     }
 
     public static function letterTypeRequirements(int $typeId): array
@@ -75,7 +92,7 @@ final class CitizenRequestService
     public static function householdMembers(int $userId): array
     {
         return Database::fetchAll(
-            'SELECT p.id, p.nama, p.nik FROM users u JOIN penduduk pemohon ON pemohon.id = u.penduduk_id JOIN penduduk p ON p.kk_id = pemohon.kk_id WHERE u.id = :user_id AND p.status_hidup = \'hidup\' AND p.deleted_at IS NULL ORDER BY p.id = pemohon.id DESC, p.nama',
+            'SELECT p.id, p.nama, p.nik, p.tempat_lahir, p.tanggal_lahir, p.jenis_kelamin, p.agama, p.pekerjaan, kk.alamat FROM users u JOIN penduduk pemohon ON pemohon.id = u.penduduk_id JOIN penduduk p ON p.kk_id = pemohon.kk_id JOIN kartu_keluarga kk ON kk.id = p.kk_id WHERE u.id = :user_id AND p.status_hidup = \'hidup\' AND p.deleted_at IS NULL ORDER BY p.id = pemohon.id DESC, p.nama',
             ['user_id' => $userId]
         );
     }
@@ -174,7 +191,7 @@ final class CitizenRequestService
 
         Database::transaction(static function (PDO $pdo) use ($operatorId, $requestId, $decision, $reasonCategory, $notes, $transitions): void {
             $request = Database::fetch(
-                'SELECT p.id, p.status, p.data_form, p.catatan_pemohon, p.jenis_surat_id, u.nama AS nama_pemohon, COALESCE(pend.nik, u.nik, "") AS nik, COALESCE(pend.nama, u.nama) AS nama_subjek, js.kode, js.nama AS jenis_surat FROM pengajuan_surat p JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id LEFT JOIN penduduk pend ON pend.id = p.subjek_penduduk_id WHERE p.id = :id FOR UPDATE',
+                'SELECT p.id, p.nomor_tiket, p.status, p.data_form, p.catatan_pemohon, p.jenis_surat_id, u.nama AS nama_pemohon, COALESCE(pend.nik, u.nik, "") AS nik, COALESCE(pend.nama, u.nama) AS nama_subjek, pend.tempat_lahir, pend.tanggal_lahir, pend.jenis_kelamin, pend.agama, pend.pekerjaan, js.kode, js.nama AS jenis_surat, (SELECT kepala.nama FROM users kepala JOIN roles peran ON peran.id = kepala.role_id WHERE peran.kode = \'kepala_desa\' AND kepala.status = \'aktif\' AND kepala.deleted_at IS NULL ORDER BY kepala.id LIMIT 1) AS nama_kepala_desa FROM pengajuan_surat p JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id LEFT JOIN penduduk pend ON pend.id = p.subjek_penduduk_id WHERE p.id = :id FOR UPDATE',
                 ['id' => $requestId]
             );
             if (!$request || !in_array($request['status'], ['diajukan', 'verifikasi'], true)) {
@@ -205,10 +222,21 @@ final class CitizenRequestService
                     '{{kode_surat}}' => $escape($request['kode']),
                     '{{nama}}' => $escape($request['nama_subjek']),
                     '{{nik}}' => $escape($request['nik']),
+                    '{{tempat_lahir}}' => $escape($request['tempat_lahir'] ?? ''),
+                    '{{tanggal_lahir}}' => $escape($request['tanggal_lahir'] ?? ''),
+                    '{{jenis_kelamin}}' => $escape($request['jenis_kelamin'] ?? ''),
+                    '{{agama}}' => $escape($request['agama'] ?? ''),
+                    '{{pekerjaan}}' => $escape($form['pekerjaan'] ?? $request['pekerjaan'] ?? ''),
                     '{{alamat}}' => $escape($request['alamat'] ?? ''),
+                    '{{nama_kepala_desa}}' => $escape($request['nama_kepala_desa'] ?? 'Kepala Desa Sukamaju'),
                     '{{keperluan}}' => $escape($form['keperluan'] ?? $request['catatan_pemohon'] ?? ''),
                 ];
                 $content = strtr((string) ($template['konten_html'] ?? $templateHtml), $values);
+                $content = preg_replace_callback(
+                    '/\{\{field:([a-z0-9_]+)\}\}/',
+                    static fn (array $match): string => $escape($form[$match[1]] ?? ''),
+                    $content
+                ) ?? $content;
                 $latest = Database::fetch('SELECT COALESCE(MAX(versi), 0) + 1 AS next_version FROM dokumen_surat WHERE pengajuan_id = :id', ['id' => $requestId]);
                 $insertDocument = $pdo->prepare("INSERT INTO dokumen_surat (pengajuan_id, versi, template_id, konten_html, hash_sha256, status, dibuat_oleh) VALUES (:request_id, :version, :template_id, :content, :hash, 'draft', :user_id)");
                 $insertDocument->execute(['request_id' => $requestId, 'version' => (int) $latest['next_version'], 'template_id' => $templateId, 'content' => $content, 'hash' => hash('sha256', $content), 'user_id' => $operatorId]);
@@ -274,9 +302,9 @@ final class CitizenRequestService
             throw new RuntimeException('Kunci aplikasi belum siap untuk tanda tangan digital. Jalankan bin/generate-key.php.');
         }
 
-        return Database::transaction(static function (PDO $pdo) use ($headId, $requestId, $ip, $userAgent, $secret): string {
+        return Database::transaction(static function (PDO $pdo) use ($headId, $requestId, $ip, $userAgent, $secret, $user): string {
             $document = Database::fetch(
-                "SELECT d.id, d.hash_sha256, d.konten_html, js.kode, js.kode_klasifikasi FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id WHERE p.id = :id AND p.status = 'menunggu_ttd' AND d.status = 'menunggu_ttd' ORDER BY d.versi DESC LIMIT 1 FOR UPDATE",
+            "SELECT d.id, d.hash_sha256, d.konten_html, p.nomor_tiket, js.kode, js.kode_klasifikasi FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id WHERE p.id = :id AND p.status = 'menunggu_ttd' AND d.status = 'menunggu_ttd' ORDER BY d.versi DESC LIMIT 1 FOR UPDATE",
                 ['id' => $requestId]
             );
             if (!$document) throw new RuntimeException('Draft tidak ditemukan atau sudah ditandatangani.');
@@ -293,9 +321,11 @@ final class CitizenRequestService
             $romanMonths = [1 => 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
             $number = sprintf('%03d/%s/%s/%s/%d', $sequence, $document['kode_klasifikasi'], $document['kode'], $romanMonths[(int) date('n')], $year);
             $token = bin2hex(random_bytes(16));
-            $finalContent = '<p><b>Nomor Surat: ' . htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</b></p>'
-                . (string) $document['konten_html']
-                . '<div class="digital-signature"><p>Ditandatangani secara digital oleh ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
+            $finalContent = str_replace(
+                htmlspecialchars((string) $document['nomor_tiket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
+                (string) $document['konten_html']
+            ) . '<div class="digital-signature"><p>Ditandatangani secara digital oleh ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
             $actualHash = hash('sha256', $finalContent);
             $updateDocument = $pdo->prepare("UPDATE dokumen_surat SET nomor_surat = :number, konten_html = :content, hash_sha256 = :hash, status = 'final' WHERE id = :id AND status = 'menunggu_ttd'");
             $updateDocument->execute(['number' => $number, 'content' => $finalContent, 'hash' => $actualHash, 'id' => $document['id']]);
@@ -364,17 +394,14 @@ final class CitizenRequestService
         if ($reason === '' || mb_strlen($reason) > 1000) {
             throw new RuntimeException('Keperluan wajib diisi maksimal 1.000 karakter.');
         }
-        $formData = ['keperluan' => $reason];
-        foreach (['nama_pasangan', 'alamat_tujuan', 'alasan_pindah', 'catatan'] as $key) {
-            $value = self::inputText($input, $key);
-            if ($value !== '') {
-                $formData[$key] = mb_substr($value, 0, 1000);
-            }
+        $occupation = self::inputText($input, 'pekerjaan');
+        if ($occupation === '' || mb_strlen($occupation) > 150) {
+            throw new RuntimeException('Pekerjaan wajib diisi maksimal 150 karakter.');
         }
-        return Database::transaction(static function (PDO $pdo) use ($userId, $typeId, $subjectId, $allowedCategories, $reason, $formData, $input): int {
+        return Database::transaction(static function (PDO $pdo) use ($userId, $typeId, $subjectId, $allowedCategories, $reason, $input): int {
             $categoryPlaceholders = implode(',', array_fill(0, count($allowedCategories), '?'));
             $type = Database::fetch(
-                'SELECT id, kategori, sla_hari FROM jenis_surat WHERE id = ? AND kategori IN (' . $categoryPlaceholders . ') AND aktif = 1 AND deleted_at IS NULL AND id IN (SELECT allowed.id FROM (SELECT id FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6) AS allowed)',
+                'SELECT id, kode, kategori, sla_hari, skema_form FROM jenis_surat WHERE id = ? AND kategori IN (' . $categoryPlaceholders . ') AND aktif = 1 AND deleted_at IS NULL AND id IN (SELECT allowed.id FROM (SELECT id FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6) AS allowed)',
                 [$typeId, ...$allowedCategories]
             );
             $applicant = Database::fetch(
@@ -388,12 +415,27 @@ final class CitizenRequestService
             if (!$type || !$applicant || !$subject) {
                 throw new RuntimeException('Jenis surat atau subjek tidak tersedia untuk akun Anda.');
             }
-            if ($type['kategori'] === 'nikah' && self::inputText($input, 'nama_pasangan') === '') {
-                throw new RuntimeException('Nama calon pasangan wajib diisi untuk surat nikah.');
+            $schema = json_decode((string) ($type['skema_form'] ?? ''), true);
+            $fields = is_array($schema['fields'] ?? null) ? $schema['fields'] : self::defaultLetterFields((string) $type['kode']);
+            $formData = ['keperluan' => $reason, 'pekerjaan' => mb_substr(self::inputText($input, 'pekerjaan'), 0, 150)];
+            foreach ($fields as $field) {
+                $key = is_array($field) ? (string) ($field['name'] ?? '') : '';
+                if ($key === '' || preg_match('/^[a-z][a-z0-9_]{1,49}$/D', $key) !== 1 || $key === 'keperluan') continue;
+                $value = self::inputText($input, $key);
+                if (!empty($field['required']) && $value === '') {
+                    throw new RuntimeException('Lengkapi isian: ' . (string) ($field['label'] ?? $key) . '.');
+                }
+                if ($value === '') continue;
+                if (($field['type'] ?? '') === 'number' && (!is_numeric($value) || (float) $value < 0)) {
+                    throw new RuntimeException('Nilai pada isian ' . (string) ($field['label'] ?? $key) . ' harus berupa angka nol atau lebih.');
+                }
+                if ($key === 'nik_pasangan' && preg_match('/^\d{16}$/D', $value) !== 1) {
+                    throw new RuntimeException('NIK calon pasangan harus terdiri dari 16 angka.');
+                }
+                $formData[$key] = mb_substr($value, 0, 1000);
             }
-            if ($type['kategori'] === 'pindah' && self::inputText($input, 'alamat_tujuan') === '') {
-                throw new RuntimeException('Alamat tujuan wajib diisi untuk surat pindah.');
-            }
+            $note = self::inputText($input, 'catatan');
+            if ($note !== '') $formData['catatan'] = mb_substr($note, 0, 1000);
 
             $ticket = 'SR-' . date('ymd') . '-' . strtoupper(bin2hex(random_bytes(5)));
             $slaDays = max(1, (int) $type['sla_hari']);
