@@ -3,6 +3,22 @@
 // Anggota 1 (A1.1-A1.10) dan seluruh modul workspace:
 // JavaScript vanilla ini menangani perilaku menu responsif serta navigasi sidebar tanpa inline script.
 document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('[data-print]').forEach((button) => {
+        button.addEventListener('click', () => window.print());
+    });
+
+    document.querySelectorAll('[data-letter-type-select]').forEach((select) => {
+        const form = select.closest('[data-letter-application-form]');
+        const groups = form?.querySelectorAll('[data-letter-requirements]') ?? [];
+        const updateRequirements = () => {
+            groups.forEach((group) => {
+                group.disabled = group.dataset.letterRequirements !== select.value;
+            });
+        };
+        select.addEventListener('change', updateRequirements);
+        updateRequirements();
+    });
+
     const workspace = document.querySelector('.workspace');
     const menuToggle = document.querySelector('.menu-toggle');
 

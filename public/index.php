@@ -221,8 +221,23 @@ if ($path === '/logout' && $method === 'POST') {
 }
 
 if ($path === '/verifikasi' && $method === 'GET') {
-    $verificationCode = (string) Request::query('kode', '');
-    $content = '<section class="page-heading"><span class="eyebrow">LAYANAN PUBLIK</span><h1>Verifikasi surat digital</h1><p>Periksa keaslian dokumen yang diterbitkan Portal Desa Sukamaju.</p></section><section class="form-surface"><form class="search-form" method="get" action="' . e(url('verifikasi')) . '"><label class="field"><span>Kode verifikasi</span><input name="kode" value="' . e($verificationCode) . '" placeholder="Masukkan kode pada surat" required></label><button class="button button--primary" type="submit">Periksa dokumen</button></form>' . ($verificationCode !== '' ? '<div class="alert alert--error">Kode tidak ditemukan. Periksa kembali kode pada dokumen Anda.</div>' : '<p class="form-note">Kode verifikasi tercantum pada QR di bagian bawah surat digital.</p>') . '</section>';
+    $token = trim((string) Request::query('token', ''));
+    $record = null;
+    if ($token !== '') {
+        try { $record = App\Services\CitizenRequestService::verifyLetter($token); } catch (Throwable) { $record = null; }
+    }
+    $content = '<section class="page-heading"><span class="eyebrow">LAYANAN PUBLIK</span><h1>Verifikasi surat digital</h1><p>Periksa keaslian dokumen yang diterbitkan Portal Desa Sukamaju.</p></section><section class="form-surface"><form class="search-form" method="get" action="' . e(url('verifikasi')) . '"><label class="field"><span>Token verifikasi</span><input name="token" value="' . e($token) . '" minlength="32" maxlength="32" placeholder="Masukkan token dari surat" required></label><button class="button button--primary" type="submit">Periksa dokumen</button></form>';
+    if ($token === '') {
+        $content .= '<p class="form-note">Token verifikasi tercantum pada dokumen digital yang telah ditandatangani.</p>';
+    } elseif (!$record) {
+        $content .= '<div class="alert alert--error" role="status">Token tidak ditemukan atau tidak valid.</div>';
+    } else {
+        $valid = !empty($record['valid']);
+        $content .= '<div class="alert alert--' . ($valid ? 'success' : 'error') . '" role="status"><b>' . ($valid ? 'Tanda tangan valid' : 'Tanda tangan tidak valid') . '</b><p>' . ($valid ? 'Hash dokumen cocok dengan tanda tangan digital yang tersimpan.' : 'Hash atau tanda tangan tidak cocok; jangan gunakan dokumen ini sebagai surat resmi.') . '</p></div><div class="table-scroll"><table class="data-table"><tbody>';
+        foreach (['Nomor surat' => $record['nomor_surat'], 'Kode pengajuan' => $record['nomor_tiket'], 'Pemohon' => $record['nama_pemohon'], 'Jenis surat' => $record['jenis_surat'], 'Waktu tanda tangan' => $record['ditandatangani_at']] as $label => $value) $content .= '<tr><th>' . e($label) . '</th><td>' . e((string) $value) . '</td></tr>';
+        $content .= '</tbody></table></div>';
+    }
+    $content .= '</section>';
     render_page('Verifikasi Surat', $content, 'public');
     exit;
 }
@@ -351,14 +366,50 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
         readfile($filePath);
         exit;
     }
+    if ($interface['id'] === 'A3.3' && $method === 'GET' && Request::query('berkas') !== null) {
+        $fileId = filter_var(Request::query('berkas'), FILTER_VALIDATE_INT);
+        $attachment = $fileId ? App\Services\CitizenRequestService::operatorLetterFile($fileId) : null;
+        $relativePath = (string) ($attachment['path'] ?? '');
+        $storageDirectory = realpath(dirname(__DIR__) . '/storage/uploads/surat');
+        $filePath = preg_match('#^storage/uploads/surat/[a-f0-9]{32}\.(pdf|jpg|png)$#D', $relativePath) === 1
+            ? realpath(dirname(__DIR__) . '/' . $relativePath)
+            : false;
+        $allowedMimeTypes = ['application/pdf', 'image/jpeg', 'image/png'];
+        if (!$attachment || !$storageDirectory || !$filePath || !str_starts_with($filePath, $storageDirectory . DIRECTORY_SEPARATOR) || !is_file($filePath) || !in_array($attachment['mime'], $allowedMimeTypes, true)) {
+            http_response_code(404);
+            render_error('Berkas tidak ditemukan', 'Lampiran tidak tersedia atau sudah dipindahkan.');
+            exit;
+        }
+        header('Content-Type: ' . $attachment['mime']);
+        header('Content-Length: ' . (string) filesize($filePath));
+        header("Content-Disposition: inline; filename*=UTF-8''" . rawurlencode(basename((string) $attachment['nama_asli'])));
+        header('X-Content-Type-Options: nosniff');
+        readfile($filePath);
+        exit;
+    }
     if ($method === 'POST' && in_array($interface['id'], ['A2.2', 'A2.3', 'A2.4', 'A2.6'], true)) {
         try {
             $userId = (int) ($user['id'] ?? 0);
             if ($interface['id'] === 'A2.2' || $interface['id'] === 'A2.3') {
                 $categories = $interface['id'] === 'A2.2' ? 'umum' : ['nikah', 'pindah'];
                 $requestId = App\Services\CitizenRequestService::createLetter($userId, $categories, $_POST);
-                Session::flash('success', 'Draft pengajuan tersimpan. Unggah persyaratan sebelum mengirimnya.');
-                header('Location: ' . url('warga/pengajuan/berkas?id=' . $requestId));
+                $requirements = App\Services\CitizenRequestService::letterRequirements($userId, $requestId);
+                $requiredCount = count(array_filter($requirements, static fn (array $requirement): bool => !empty($requirement['wajib'])));
+                $uploadedRequired = 0;
+                foreach ($requirements as $requirement) {
+                    $file = Request::file('berkas_' . (int) $requirement['id']);
+                    if (!$file || ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) continue;
+                    App\Services\CitizenRequestService::uploadLetterFile($userId, $requestId, (int) $requirement['id'], $file);
+                    if (!empty($requirement['wajib'])) $uploadedRequired++;
+                }
+                if ($uploadedRequired === $requiredCount) {
+                    App\Services\CitizenRequestService::submitLetter($userId, $requestId);
+                    Session::flash('success', 'Pengajuan dan berkas persyaratan berhasil dikirim ke operator.');
+                    header('Location: ' . url('warga/pengajuan'));
+                } else {
+                    Session::flash('success', 'Draft tersimpan. Lengkapi berkas yang belum diunggah untuk mengirim pengajuan.');
+                    header('Location: ' . url('warga/pengajuan/berkas?id=' . $requestId));
+                }
                 exit;
             }
             if ($interface['id'] === 'A2.4') {
@@ -413,10 +464,62 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
                 'A2.6' => '?id=' . (int) (filter_var(Request::input('pendaftaran_id', 0), FILTER_VALIDATE_INT) ?: 0),
                 default => '',
             };
-            header('Location: ' . url(ltrim((string) $interface['path'], '/') . $suffix));
+            $target = in_array($interface['id'], ['A2.2', 'A2.3'], true) && isset($requestId) && $requestId > 0
+                ? 'warga/pengajuan/berkas?id=' . $requestId
+                : ltrim((string) $interface['path'], '/') . $suffix;
+            header('Location: ' . url($target));
             exit;
         }
         header('Location: ' . url(ltrim((string) $interface['path'], '/')));
+        exit;
+    }
+    if ($method === 'POST' && $interface['id'] === 'A3.4') {
+        $requestId = filter_var(Request::input('pengajuan_id', 0), FILTER_VALIDATE_INT) ?: 0;
+        try {
+            App\Services\CitizenRequestService::reviewLetter(
+                (int) ($user['id'] ?? 0),
+                $requestId,
+                (string) Request::input('keputusan', ''),
+                (string) Request::input('kategori', ''),
+                (string) Request::input('keterangan', '')
+            );
+            $approved = Request::input('keputusan') === 'setujui';
+            Session::flash('success', $approved ? 'Pengajuan disetujui dan draft surat otomatis dibuat.' : 'Keputusan dan keterangan berhasil dicatat.');
+            header('Location: ' . url($approved ? 'operator/pengajuan/draft?id=' . $requestId : 'operator/pengajuan/detail?id=' . $requestId));
+        } catch (Throwable $exception) {
+            Session::flash('error', $exception instanceof RuntimeException ? $exception->getMessage() : 'Keputusan belum dapat disimpan.');
+            header('Location: ' . url('operator/pengajuan/revisi?id=' . $requestId));
+        }
+        exit;
+    }
+    if ($method === 'POST' && $interface['id'] === 'A3.5') {
+        $requestId = filter_var(Request::input('pengajuan_id', 0), FILTER_VALIDATE_INT) ?: 0;
+        try {
+            App\Services\CitizenRequestService::forwardLetterDraft((int) ($user['id'] ?? 0), $requestId);
+            Session::flash('success', 'Draft diteruskan ke antrean tanda tangan Kepala Desa.');
+            header('Location: ' . url('kades/surat'));
+        } catch (Throwable $exception) {
+            Session::flash('error', $exception instanceof RuntimeException ? $exception->getMessage() : 'Draft belum dapat diteruskan.');
+            header('Location: ' . url('operator/pengajuan/draft?id=' . $requestId));
+        }
+        exit;
+    }
+    if ($method === 'POST' && $interface['id'] === 'A5.3') {
+        $requestId = filter_var(Request::input('pengajuan_id', 0), FILTER_VALIDATE_INT) ?: 0;
+        try {
+            $token = App\Services\CitizenRequestService::signLetter(
+                (int) ($user['id'] ?? 0),
+                $requestId,
+                (string) Request::input('passphrase', ''),
+                Request::ip(),
+                Request::userAgent()
+            );
+            Session::flash('success', 'Surat berhasil ditandatangani secara digital.');
+            header('Location: ' . url('verifikasi?token=' . $token));
+        } catch (Throwable $exception) {
+            Session::flash('error', $exception instanceof RuntimeException ? $exception->getMessage() : 'Tanda tangan belum dapat disimpan.');
+            header('Location: ' . url('kades/surat/detail?id=' . $requestId));
+        }
         exit;
     }
     render_page((string) $interface['title'], render_interface_screen($interface, $interfaceCatalog, $user), $user ? 'app' : 'public');

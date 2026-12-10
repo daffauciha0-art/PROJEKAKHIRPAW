@@ -80,23 +80,34 @@ try {
             ]);
         }
         $demoLetterTypes = [
-            ['SKD', 'Surat Keterangan Domisili', 'umum'],
-            ['SKU', 'Surat Keterangan Usaha', 'umum'],
-            ['SKTM', 'Surat Keterangan Tidak Mampu', 'umum'],
-            ['NIKAH', 'Surat Pengantar Nikah', 'nikah'],
-            ['PINDAH', 'Surat Keterangan Pindah', 'pindah'],
+            ['SKD', 'Surat Keterangan Domisili', 'umum', ['Kartu Keluarga', 'KTP pemohon', 'Surat pengantar RT/RW']],
+            ['SKU', 'Surat Keterangan Usaha', 'umum', ['KTP pemohon', 'Kartu Keluarga', 'Foto atau bukti usaha']],
+            ['SKTM', 'Surat Keterangan Tidak Mampu', 'umum', ['KTP pemohon', 'Kartu Keluarga', 'Surat pengantar RT/RW']],
+            ['NIKAH', 'Surat Pengantar Nikah', 'nikah', ['KTP calon pengantin', 'Kartu Keluarga', 'Surat pengantar RT/RW']],
+            ['PINDAH', 'Surat Keterangan Pindah', 'pindah', ['KTP pemohon', 'Kartu Keluarga', 'Dokumen alamat tujuan']],
         ];
         $insertLetterType = $pdo->prepare("INSERT IGNORE INTO jenis_surat (kode, nama, kategori, deskripsi, aktif, urutan) VALUES (:kode, :nama, :kategori, 'Layanan surat demo lokal.', 1, 10)");
         $findLetterType = $pdo->prepare('SELECT id FROM jenis_surat WHERE kode = :kode');
-        $findLetterRequirement = $pdo->prepare('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :jenis_id LIMIT 1');
-        $insertLetterRequirement = $pdo->prepare("INSERT INTO persyaratan_surat (jenis_surat_id, nama, deskripsi, wajib, tipe_berkas, maks_ukuran_kb, urutan) VALUES (:jenis_id, 'Identitas pendukung', 'Unggah dokumen pendukung dalam PDF, JPG, atau PNG.', 1, 'pdf,jpg,png', 2048, 1)");
-        foreach ($demoLetterTypes as [$typeCode, $typeName, $category]) {
+        $findLetterRequirement = $pdo->prepare('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :jenis_id AND nama = :nama LIMIT 1');
+        $legacyRequirement = $pdo->prepare("SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :jenis_id AND nama = 'Identitas pendukung' ORDER BY id LIMIT 1");
+        $updateLetterRequirement = $pdo->prepare('UPDATE persyaratan_surat SET nama = :nama, deskripsi = :deskripsi, urutan = :urutan WHERE id = :id');
+        $insertLetterRequirement = $pdo->prepare("INSERT INTO persyaratan_surat (jenis_surat_id, nama, deskripsi, wajib, tipe_berkas, maks_ukuran_kb, urutan) VALUES (:jenis_id, :nama, :deskripsi, 1, 'pdf,jpg,png', 2048, :urutan)");
+        foreach ($demoLetterTypes as [$typeCode, $typeName, $category, $requirements]) {
             $insertLetterType->execute(['kode' => $typeCode, 'nama' => $typeName, 'kategori' => $category]);
             $findLetterType->execute(['kode' => $typeCode]);
             $typeId = (int) $findLetterType->fetchColumn();
-            $findLetterRequirement->execute(['jenis_id' => $typeId]);
-            if (!$findLetterRequirement->fetchColumn()) {
-                $insertLetterRequirement->execute(['jenis_id' => $typeId]);
+            $legacyRequirement->execute(['jenis_id' => $typeId]);
+            $legacyId = $legacyRequirement->fetchColumn();
+            foreach ($requirements as $index => $requirementName) {
+                $findLetterRequirement->execute(['jenis_id' => $typeId, 'nama' => $requirementName]);
+                if ($findLetterRequirement->fetchColumn()) continue;
+                $values = ['jenis_id' => $typeId, 'nama' => $requirementName, 'deskripsi' => 'Unggah ' . strtolower($requirementName) . ' dalam PDF, JPG, atau PNG.', 'urutan' => $index + 1];
+                if ($index === 0 && $legacyId) {
+                    $updateLetterRequirement->execute(['id' => $legacyId, 'nama' => $values['nama'], 'deskripsi' => $values['deskripsi'], 'urutan' => $values['urutan']]);
+                    $legacyId = null;
+                } else {
+                    $insertLetterRequirement->execute($values);
+                }
             }
         }
         $insertProgram = $pdo->prepare("INSERT IGNORE INTO program_bansos (kode, nama, deskripsi, jenis_bantuan, nilai_per_penerima, periode_nama, tahun, kuota, buka_at, tutup_at, status) VALUES ('DEMO-2026', 'Bantuan Sosial Desa 2026', 'Program contoh untuk pengujian pengajuan warga.', 'tunai', 500000, 'Periode Demo', 2026, 100, DATE_SUB(NOW(), INTERVAL 1 DAY), DATE_ADD(NOW(), INTERVAL 30 DAY), 'dibuka')");

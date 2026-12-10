@@ -15,32 +15,128 @@ return static function (array $interface, array $catalog, ?array $user): string 
         }
     };
     $body = match ($id) {
-        'A2.1' => interface_view_table($interface, interface_rows($id, $query), $query, 'Belum ada jenis surat yang aktif.'),
-        'A2.2' => interface_view_form($interface, [
-            ['jenis_surat_id', 'Jenis surat', 'select', array_map(static fn (array $row): array => ['value' => $row['id'], 'label' => $row['nama']], $loadRows(static fn (): array => \App\Services\CitizenRequestService::letterTypes('umum'))), true],
-            ['subjek_penduduk_id', 'Nama warga dalam surat', 'select', array_map(static fn (array $row): array => ['value' => $row['id'], 'label' => $row['nama'] . ' · ' . substr($row['nik'], 0, 4) . '********' . substr($row['nik'], -4)], $loadRows(static fn (): array => \App\Services\CitizenRequestService::householdMembers($userId))), true],
-            ['keperluan', 'Keperluan surat', 'textarea', [], true],
-        ], 'Draft akan tersimpan atas nama akun Anda. Setelah tersimpan, lanjutkan dengan mengunggah persyaratan.', 'Simpan dan lanjut unggah'),
-        'A2.3' => interface_view_form($interface, [
-            ['jenis_surat_id', 'Jenis surat nikah atau pindah', 'select', array_map(static fn (array $row): array => ['value' => $row['id'], 'label' => ucfirst($row['kategori']) . ' · ' . $row['nama']], array_merge($loadRows(static fn (): array => \App\Services\CitizenRequestService::letterTypes('nikah')), $loadRows(static fn (): array => \App\Services\CitizenRequestService::letterTypes('pindah')))), true],
-            ['subjek_penduduk_id', 'Nama warga dalam surat', 'select', array_map(static fn (array $row): array => ['value' => $row['id'], 'label' => $row['nama'] . ' · ' . substr($row['nik'], 0, 4) . '********' . substr($row['nik'], -4)], $loadRows(static fn (): array => \App\Services\CitizenRequestService::householdMembers($userId))), true],
-            ['nama_pasangan', 'Nama calon pasangan (surat nikah)', 'text'],
-            ['alamat_tujuan', 'Alamat tujuan (surat pindah)', 'textarea'],
-            ['keperluan', 'Keperluan surat', 'textarea', [], true],
-            ['catatan', 'Catatan tambahan', 'textarea'],
-        ], 'Data subjek dibatasi pada anggota Kartu Keluarga Anda. Isian khusus divalidasi menurut jenis surat.', 'Simpan dan lanjut unggah'),
+        'A2.1' => citizen_letter_catalog($interface, $loadRows),
+        'A2.2' => citizen_letter_application_form($interface, $userId, ['umum']),
+        'A2.3' => citizen_letter_application_form($interface, $userId, ['nikah', 'pindah']),
         'A2.4' => interface_view_letter_upload($interface, $userId, $loadRows),
         'A2.5' => interface_view_table($interface, interface_rows($id, $query), $query, 'Belum ada program bantuan yang dibuka.'),
         'A2.6' => interface_view_benefit_form($interface, $userId, $loadRows),
-        'A2.7' => interface_view_table($interface, interface_rows($id, $query), $query, 'Belum ada pengajuan pada akun ini.'),
-        'A2.8' => interface_view_detail($interface, 'Pilih pengajuan surat untuk melihat tahapan dan catatan petugas.'),
+        'A2.7' => citizen_letter_history($interface, $userId, $query),
+        'A2.8' => citizen_letter_tracking($interface, $userId),
         'A2.9' => interface_view_detail($interface, 'Pilih pendaftaran bantuan untuk melihat status verifikasi, survey, dan penilaian.'),
-        'A2.10' => interface_view_detail($interface, 'Dokumen digital tersedia setelah surat disetujui dan ditandatangani.'),
+        'A2.10' => citizen_issued_documents($interface, $userId),
         default => throw new RuntimeException('Interface bukan milik Anggota 2.'),
     };
 
     return interface_view_page($interface, $catalog, $user, $body);
 };
+
+function citizen_letter_application_form(array $interface, int $userId, array $categories): string
+{
+    try {
+        $types = array_values(array_filter(\App\Services\CitizenRequestService::letterCatalog(), static fn (array $type): bool => in_array($type['kategori'], $categories, true)));
+        $members = \App\Services\CitizenRequestService::householdMembers($userId);
+    } catch (\Throwable) { $types = []; $members = []; }
+    $error = flash('error');
+    $success = flash('success');
+    $action = ltrim((string) $interface['path'], '/');
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">FORMULIR PENGAJUAN</span><h3>' . e((string) $interface['title']) . '</h3></div></div>';
+    if ($error) $body .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+    if ($success) $body .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+    $body .= '<form class="interface-form" method="post" enctype="multipart/form-data" action="' . e(url($action)) . '" data-letter-application-form>' . csrf_field() . '<label class="field"><span>Jenis surat</span><select name="jenis_surat_id" required data-letter-type-select><option value="">Pilih jenis surat</option>';
+    foreach ($types as $type) $body .= '<option value="' . (int) $type['id'] . '">' . e((string) $type['kode'] . ' · ' . $type['nama']) . '</option>';
+    $body .= '</select></label><label class="field"><span>Nama warga dalam surat</span><select name="subjek_penduduk_id" required><option value="">Pilih anggota keluarga</option>';
+    foreach ($members as $member) $body .= '<option value="' . (int) $member['id'] . '">' . e((string) $member['nama'] . ' · ' . substr((string) $member['nik'], 0, 4) . '********' . substr((string) $member['nik'], -4)) . '</option>';
+    $body .= '</select></label><label class="field"><span>Nama calon pasangan (surat nikah)</span><input type="text" name="nama_pasangan"></label><label class="field"><span>Alamat tujuan (surat pindah)</span><textarea name="alamat_tujuan" rows="3"></textarea></label><label class="field"><span>Keperluan surat</span><textarea name="keperluan" rows="4" required></textarea></label><label class="field"><span>Catatan tambahan</span><textarea name="catatan" rows="3"></textarea></label><fieldset class="letter-requirement-groups"><legend>Persyaratan berkas</legend>';
+    foreach ($types as $type) {
+        $requirements = \App\Services\CitizenRequestService::letterTypeRequirements((int) $type['id']);
+        $body .= '<fieldset class="letter-requirements" data-letter-requirements="' . (int) $type['id'] . '" disabled><legend>' . e((string) $type['nama']) . '</legend>';
+        if ($requirements === []) $body .= '<p class="form-note">Tidak ada lampiran tambahan untuk layanan ini.</p>';
+        foreach ($requirements as $requirement) {
+            $required = !empty($requirement['wajib']);
+            $body .= '<label class="field"><span>' . e((string) $requirement['nama']) . ($required ? ' (wajib)' : ' (opsional)') . '</span><input type="file" name="berkas_' . (int) $requirement['id'] . '" accept=".pdf,.jpg,.jpeg,.png"' . ($required ? ' required' : '') . '></label>';
+        }
+        $body .= '</fieldset>';
+    }
+    $body .= '</fieldset><p class="form-note">Persyaratan menyesuaikan jenis surat. Unggah PDF, JPG, atau PNG; jika belum lengkap, draft tersimpan dan dapat dilanjutkan dari menu Upload Berkas.</p><button class="button button--primary" type="submit">Kirim pengajuan</button></form></section>';
+    return $body;
+}
+
+function citizen_letter_catalog(array $interface, callable $loadRows): string
+{
+    $types = $loadRows(static fn (): array => \App\Services\CitizenRequestService::letterCatalog());
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">KATALOG LAYANAN</span><h3>Jenis surat tersedia</h3></div><span class="record-count">' . count($types) . ' / 6</span></div><p class="form-note">Pengajuan di luar enam layanan katalog dilakukan langsung di kantor desa.</p>';
+    if ($types === []) return $body . '<div class="empty-state"><b>Belum ada jenis surat aktif.</b></div></section>';
+    $body .= '<div class="interface-links">';
+    foreach ($types as $type) {
+        $path = in_array($type['kategori'], ['nikah', 'pindah'], true) ? 'warga/surat/ajukan-khusus' : 'warga/surat/ajukan-umum';
+        $body .= '<a class="interface-link" href="' . e(url($path)) . '"><span class="interface-link__id">' . e((string) $type['kode']) . '</span><span><b>' . e((string) $type['nama']) . '</b><small>' . e(ucfirst((string) $type['kategori'])) . ' · persyaratan mengikuti jenis layanan</small></span><span aria-hidden="true">→</span></a>';
+    }
+    return $body . '</div></section>';
+}
+
+function citizen_letter_history(array $interface, int $userId, string $query): string
+{
+    $period = (string) \App\Core\Request::query('periode', 'semua');
+    $status = (string) \App\Core\Request::query('status', '');
+    try { $rows = \App\Services\CitizenRequestService::citizenLetterRows($userId, $query, $period, $status); } catch (\Throwable) { $rows = []; }
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">HISTORI LAYANAN</span><h3>Pengajuan surat Anda</h3></div><span class="record-count">' . count($rows) . ' pengajuan</span></div><form class="table-toolbar" method="get" action="' . e(url('warga/pengajuan')) . '"><label class="field"><span class="sr-only">Cari pengajuan</span><input name="q" value="' . e($query) . '" placeholder="Cari kode atau jenis surat"></label><label class="field"><span class="sr-only">Periode</span><select name="periode"><option value="semua"' . ($period === 'semua' ? ' selected' : '') . '>Semua waktu</option><option value="minggu"' . ($period === 'minggu' ? ' selected' : '') . '>7 hari terakhir</option><option value="bulan"' . ($period === 'bulan' ? ' selected' : '') . '>1 bulan terakhir</option></select></label><label class="field"><span class="sr-only">Status</span><select name="status"><option value="">Semua status</option>';
+    foreach (['draft','diajukan','verifikasi','perlu_revisi','ditolak','draft_surat','menunggu_ttd','ditandatangani','selesai'] as $option) $body .= '<option value="' . e($option) . '"' . ($status === $option ? ' selected' : '') . '>' . e(ucfirst(str_replace('_', ' ', $option))) . '</option>';
+    $body .= '</select></label><button class="button button--secondary" type="submit">Terapkan</button></form>';
+    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada pengajuan pada filter ini.</b><p>Ubah periode atau status, atau buat pengajuan surat baru.</p></div></section>';
+    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Kode surat</th><th>Jenis surat</th><th>Tanggal dibuat</th><th>Status</th><th>Progres</th></tr></thead><tbody>';
+    foreach ($rows as $row) $body .= '<tr><td>' . e((string) $row['nomor_tiket']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) $row['created_at']) . '</td><td>' . e(ucfirst(str_replace('_', ' ', (string) $row['status']))) . '</td><td><a class="text-link" href="' . e(url('warga/surat/tracking?id=' . (int) $row['id'])) . '">Lihat alur</a></td></tr>';
+    return $body . '</tbody></table></div></section>';
+}
+
+function citizen_letter_tracking(array $interface, int $userId): string
+{
+    $requestId = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
+    try { $request = $requestId > 0 ? \App\Services\CitizenRequestService::citizenLetterTracking($userId, $requestId) : null; } catch (\Throwable) { $request = null; }
+    if (!$request) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Pengajuan tidak ditemukan pada akun Anda.</b><a class="text-link" href="' . e(url('warga/pengajuan')) . '">Kembali ke histori</a></div></section>';
+    $stages = [
+        'draft' => ['Lengkapi formulir dan berkas', 'Pilih jenis surat, isi keperluan, dan unggah persyaratan yang diminta.'],
+        'diajukan' => ['Menunggu pemeriksaan operator', 'Pengajuan terkirim; operator memeriksa identitas dan kelengkapan berkas.'],
+        'verifikasi' => ['Pemeriksaan berkas', 'Operator sedang mencocokkan data pemohon dan dokumen.'],
+        'perlu_revisi' => ['Perbaiki berkas', 'Baca catatan operator, perbarui dokumen, lalu kirim kembali.'],
+        'draft_surat' => ['Draft surat dibuat', 'Sistem menyusun draft berdasarkan data pengajuan untuk diperiksa operator.'],
+        'menunggu_ttd' => ['Menunggu tanda tangan kepala desa', 'Draft telah diteruskan untuk proses tanda tangan.'],
+        'ditandatangani' => ['Surat ditandatangani', 'Dokumen digital siap diproses sebagai layanan selesai.'],
+        'selesai' => ['Layanan selesai', 'Surat tersedia pada menu Dokumen Surat Digital.'],
+        'ditolak' => ['Pengajuan ditolak', 'Periksa keterangan petugas untuk mengetahui alasan keputusan.'],
+    ];
+    $status = (string) $request['status'];
+    $active = array_search($status, array_keys($stages), true);
+    if ($active === false) $active = 0;
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">PROGRES PENGAJUAN</span><h3>' . e((string) $request['nomor_tiket']) . '</h3></div><span class="record-count">' . e(ucfirst(str_replace('_', ' ', $status))) . '</span></div><p><b>' . e((string) $request['jenis_surat']) . '</b> · ' . e((string) $request['kode']) . '</p><ol class="progress-list">';
+    $index = 0;
+    foreach ($stages as $stageStatus => [$title, $description]) {
+        $state = $stageStatus === $status ? 'is-current' : ($index < $active ? 'is-complete' : '');
+        $body .= '<li class="progress-list__item ' . $state . '"><span class="progress-list__marker">' . ($index + 1) . '</span><div><b>' . e($title) . '</b><p>' . e($description) . '</p></div></li>';
+        $index++;
+    }
+    $body .= '</ol>';
+    if (!empty($request['catatan_petugas'])) $body .= '<div class="alert alert--' . ($status === 'ditolak' ? 'error' : 'success') . '" role="status"><b>Catatan operator</b><br>' . e((string) $request['catatan_petugas']) . '</div>';
+    $body .= '<div class="panel-heading"><div><span class="eyebrow">RIWAYAT AKTIVITAS</span><h3>Pembaruan status</h3></div></div><ul class="requirement-list">';
+    foreach ($request['riwayat'] as $history) $body .= '<li><b>' . e(ucfirst(str_replace('_', ' ', (string) $history['ke_status']))) . '</b> · ' . e((string) $history['created_at']) . (!empty($history['catatan']) ? '<br>' . e((string) $history['catatan']) : '') . '</li>';
+    return $body . '</ul><a class="text-link" href="' . e(url('warga/pengajuan')) . '">Kembali ke histori</a></section>';
+}
+
+function citizen_issued_documents(array $interface, int $userId): string
+{
+    $requestId = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
+    if ($requestId > 0) {
+        try { $document = \App\Services\CitizenRequestService::citizenIssuedLetter($userId, $requestId); } catch (\Throwable) { $document = null; }
+        if (!$document) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Surat final tidak ditemukan atau belum ditandatangani.</b><a class="text-link" href="' . e(url('warga/surat/dokumen')) . '">Kembali ke daftar dokumen</a></div></section>';
+        return '<section class="data-panel interface-panel draft-preview"><div class="panel-heading"><div><span class="eyebrow">SURAT DIGITAL · TERVERIFIKASI</span><h3>' . e((string) $document['nomor_surat']) . '</h3><small>Kode pengajuan ' . e((string) $document['nomor_tiket']) . ' · ' . e((string) $document['ditandatangani_at']) . '</small></div><button class="button button--primary" type="button" data-print>Cetak / Simpan PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article><p class="form-note">Kode verifikasi ' . e((string) $document['verify_token']) . '</p></section>';
+    }
+    try { $rows = \App\Services\CitizenRequestService::citizenIssuedLetters($userId); } catch (\Throwable) { $rows = []; }
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DOKUMEN DIGITAL</span><h3>Surat yang telah diterbitkan</h3></div><span class="record-count">' . count($rows) . ' surat</span></div>';
+    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada surat digital.</b><p>Surat muncul di sini setelah ditandatangani Kepala Desa.</p></div></section>';
+    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Nomor surat</th><th>Kode pengajuan</th><th>Jenis surat</th><th>Ditandatangani</th><th></th></tr></thead><tbody>';
+    foreach ($rows as $row) $body .= '<tr><td>' . e((string) $row['nomor_surat']) . '</td><td>' . e((string) $row['nomor_tiket']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) $row['ditandatangani_at']) . '</td><td><a class="text-link" href="' . e(url('warga/surat/dokumen?id=' . (int) $row['id'])) . '">Buka surat</a></td></tr>';
+    return $body . '</tbody></table></div></section>';
+}
 
 function interface_view_letter_upload(array $interface, int $userId, callable $loadRows): string
 {

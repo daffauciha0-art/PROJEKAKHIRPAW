@@ -446,6 +446,14 @@ button, a { -webkit-tap-highlight-color: transparent; }
     .workspace-sidebar, .mobile-topbar, .topline-actions { display: none !important; }
     .workspace { display: block; }
     .workspace-content { width: 100%; padding: 0; }
+    .workspace-topline, .interface-notice, .draft-preview > .panel-heading, .draft-preview > .form-note { display: none !important; }
+    .draft-preview, .letter-paper { border: 0; box-shadow: none; margin: 0; padding: 0; }
+    .letter-paper { width: auto; min-height: 0; }
+    .letter-paper { color: #111; font-family: "Times New Roman", serif; font-size: 12pt; line-height: 1.6; }
+    .letter-paper h1 { text-align: center; font-size: 16pt; }
+    .letter-paper .signature { width: 45%; margin: 48px 0 0 auto; text-align: center; }
+    .letter-paper .signature-space { height: 56px; }
+    @page { size: A4; margin: 25mm; }
 }
 
 /* Contemporary visual layer: depth, responsive feedback, and gentle motion. */
@@ -679,3 +687,78 @@ body {
 @media (prefers-reduced-motion: reduce) {
     .service-item { animation: none; }
 }
+
+.letter-requirement-groups, .letter-requirements {
+    min-width: 0;
+    margin: 0;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+}
+
+.letter-requirement-groups > legend, .letter-requirements > legend {
+    padding: 0 6px;
+    color: var(--forest-deep);
+    font-weight: 700;
+}
+
+.letter-requirements[disabled] { display: none; }
+
+.progress-list {
+    display: grid;
+    gap: 0;
+    margin: 24px 0;
+    padding: 0;
+    list-style: none;
+}
+
+.progress-list__item {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 12px;
+    min-height: 76px;
+    position: relative;
+}
+
+.progress-list__item:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    top: 34px;
+    bottom: 0;
+    left: 16px;
+    width: 1px;
+    background: var(--line);
+}
+
+.progress-list__marker {
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--line);
+    border-radius: 50%;
+    background: #fff;
+    font-size: 12px;
+}
+
+.progress-list__item.is-current .progress-list__marker { background: var(--forest); color: #fff; }
+.progress-list__item.is-complete .progress-list__marker { border-color: var(--forest); color: var(--forest); }
+.progress-list__item p { margin: 5px 0 16px; color: var(--muted); }
+
+.letter-paper {
+    width: min(100%, 210mm);
+    min-height: 297mm;
+    margin: 24px auto;
+    padding: 25mm;
+    border: 1px solid var(--line);
+    background: #fff;
+    color: #1b2822;
+    font-family: "Times New Roman", serif;
+    font-size: 12pt;
+    line-height: 1.6;
+}
+
+.letter-paper h1 { margin: 0 0 28px; text-align: center; font-size: 16pt; }
+.letter-paper .signature { width: 45%; margin: 48px 0 0 auto; text-align: center; }
+.letter-paper .signature-space { height: 56px; }

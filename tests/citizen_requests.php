@@ -16,11 +16,16 @@ Env::load(dirname(__DIR__) . '/.env');
 $baseUrl = rtrim($argv[1] ?? 'http://127.0.0.1:8000', '/');
 $cookie = tempnam(sys_get_temp_dir(), 'portal-a2-cookie-');
 $managerCookie = tempnam(sys_get_temp_dir(), 'portal-a4-cookie-');
+$operatorCookie = tempnam(sys_get_temp_dir(), 'portal-a3-cookie-');
+$headCookie = tempnam(sys_get_temp_dir(), 'portal-a5-cookie-');
 $pdf = tempnam(sys_get_temp_dir(), 'portal-a2-pdf-');
 file_put_contents($pdf, "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\n%%EOF");
 $letterIds = [];
 $benefitIds = [];
 $storedFiles = [];
+$documentIds = [];
+$templateIds = [];
+$signatureIds = [];
 $testProgramId = null;
 $request = static function (string $path, ?array $fields = null) use ($baseUrl, $cookie): array {
     $handle = curl_init($baseUrl . $path);
@@ -66,6 +71,50 @@ $managerRequest = static function (string $path, ?array $fields = null) use ($ba
     curl_close($handle);
     return [$status, $body, $headers];
 };
+$operatorRequest = static function (string $path, ?array $fields = null) use ($baseUrl, $operatorCookie): array {
+    $handle = curl_init($baseUrl . $path);
+    curl_setopt_array($handle, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => true,
+        CURLOPT_COOKIEFILE => $operatorCookie,
+        CURLOPT_COOKIEJAR => $operatorCookie,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT => 15,
+    ]);
+    if ($fields !== null) {
+        curl_setopt($handle, CURLOPT_POST, true);
+        curl_setopt($handle, CURLOPT_POSTFIELDS, $fields);
+    }
+    $response = curl_exec($handle);
+    $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+    $headerSize = (int) curl_getinfo($handle, CURLINFO_HEADER_SIZE);
+    $headers = is_string($response) ? substr($response, 0, $headerSize) : '';
+    $body = is_string($response) ? substr($response, $headerSize) : '';
+    curl_close($handle);
+    return [$status, $body, $headers];
+};
+$headRequest = static function (string $path, ?array $fields = null) use ($baseUrl, $headCookie): array {
+    $handle = curl_init($baseUrl . $path);
+    curl_setopt_array($handle, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_HEADER => true,
+        CURLOPT_COOKIEFILE => $headCookie,
+        CURLOPT_COOKIEJAR => $headCookie,
+        CURLOPT_FOLLOWLOCATION => false,
+        CURLOPT_TIMEOUT => 15,
+    ]);
+    if ($fields !== null) {
+        curl_setopt($handle, CURLOPT_POST, true);
+        curl_setopt($handle, CURLOPT_POSTFIELDS, $fields);
+    }
+    $response = curl_exec($handle);
+    $status = (int) curl_getinfo($handle, CURLINFO_RESPONSE_CODE);
+    $headerSize = (int) curl_getinfo($handle, CURLINFO_HEADER_SIZE);
+    $headers = is_string($response) ? substr($response, 0, $headerSize) : '';
+    $body = is_string($response) ? substr($response, $headerSize) : '';
+    curl_close($handle);
+    return [$status, $body, $headers];
+};
 $assert = static function (bool $condition, string $message): void {
     if (!$condition) throw new RuntimeException($message);
 };
@@ -93,6 +142,7 @@ try {
 
     $beforeCount = (int) (Database::fetch('SELECT COUNT(*) AS jumlah FROM pengajuan_surat WHERE pemohon_user_id = :id', ['id' => $user['id']])['jumlah'] ?? 0);
     [$status, $formPage] = $request('/warga/surat/ajukan-umum');
+    $assert(str_contains($formPage, 'data-letter-application-form') && str_contains($formPage, 'data-letter-requirements'), 'Form pengajuan tidak menyatukan kontrol persyaratan berkas.');
     $token = $csrf($formPage);
     [$status] = $request('/warga/surat/ajukan-umum', [
         '_csrf' => $token,
@@ -114,21 +164,23 @@ try {
     $assert($status === 302 && preg_match('#Location: /warga/pengajuan/berkas\?id=(\d+)#', $headers, $matches) === 1, 'Draft surat umum gagal dibuat.');
     $letterId = (int) $matches[1];
     $letterIds[] = $letterId;
-    $requirement = Database::fetch('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :id LIMIT 1', ['id' => $generalType['id']]);
-    $assert($requirement !== null, 'Persyaratan demo surat tidak ditemukan.');
-    [$status, $uploadPage] = $request('/warga/pengajuan/berkas?id=' . $letterId);
-    $assert($status === 200, 'Halaman upload draft tidak dapat dibuka.');
-    [$status] = $request('/warga/pengajuan/berkas', [
-        '_csrf' => $csrf($uploadPage),
-        'pengajuan_id' => $letterId,
-        'persyaratan_id' => $requirement['id'],
-        'aksi' => 'unggah',
-        'berkas' => new CURLFile($pdf, 'application/pdf', 'identitas.pdf'),
-    ]);
-    $assert($status === 302, 'Upload persyaratan gagal.');
-    $storedFile = Database::fetch('SELECT path FROM berkas_surat WHERE pengajuan_id = :id LIMIT 1', ['id' => $letterId]);
-    $assert($storedFile !== null, 'Record berkas tidak tersimpan.');
-    $storedFiles[] = dirname(__DIR__) . '/' . $storedFile['path'];
+    $requirements = Database::fetchAll('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :id ORDER BY urutan, id', ['id' => $generalType['id']]);
+    $assert($requirements !== [], 'Persyaratan demo surat tidak ditemukan.');
+    foreach ($requirements as $requirement) {
+        [$status, $uploadPage] = $request('/warga/pengajuan/berkas?id=' . $letterId);
+        $assert($status === 200, 'Halaman upload draft tidak dapat dibuka.');
+        [$status] = $request('/warga/pengajuan/berkas', [
+            '_csrf' => $csrf($uploadPage),
+            'pengajuan_id' => $letterId,
+            'persyaratan_id' => $requirement['id'],
+            'aksi' => 'unggah',
+            'berkas' => new CURLFile($pdf, 'application/pdf', 'persyaratan-' . $requirement['id'] . '.pdf'),
+        ]);
+        $assert($status === 302, 'Upload persyaratan gagal.');
+        $storedFile = Database::fetch('SELECT path FROM berkas_surat WHERE pengajuan_id = :id AND persyaratan_id = :requirement_id LIMIT 1', ['id' => $letterId, 'requirement_id' => $requirement['id']]);
+        $assert($storedFile !== null, 'Record berkas tidak tersimpan.');
+        $storedFiles[] = dirname(__DIR__) . '/' . $storedFile['path'];
+    }
     [$status, $uploadPage] = $request('/warga/pengajuan/berkas?id=' . $letterId);
     [$status] = $request('/warga/pengajuan/berkas', [
         '_csrf' => $csrf($uploadPage),
@@ -138,16 +190,23 @@ try {
     $letter = Database::fetch('SELECT status FROM pengajuan_surat WHERE id = :id AND pemohon_user_id = :user_id', ['id' => $letterId, 'user_id' => $user['id']]);
     $assert($status === 302 && ($letter['status'] ?? '') === 'diajukan', 'Pengajuan surat tidak berpindah ke status diajukan.');
 
+    $specialRequirements = Database::fetchAll('SELECT id FROM persyaratan_surat WHERE jenis_surat_id = :id ORDER BY urutan, id', ['id' => $specialType['id']]);
+    $assert($specialRequirements !== [], 'Persyaratan demo surat khusus tidak ditemukan.');
     [$status, $formPage] = $request('/warga/surat/ajukan-khusus');
-    [$status, , $headers] = $request('/warga/surat/ajukan-khusus', [
+    $specialFields = [
         '_csrf' => $csrf($formPage),
         'jenis_surat_id' => $specialType['id'],
         'subjek_penduduk_id' => $user['penduduk_id'],
         'alamat_tujuan' => 'Jalan Uji No. 10',
         'keperluan' => 'Pindah domisili untuk uji integrasi',
-    ]);
-    $assert($status === 302 && preg_match('#Location: /warga/pengajuan/berkas\?id=(\d+)#', $headers, $matches) === 1, 'Draft surat khusus gagal dibuat.');
-    $letterIds[] = (int) $matches[1];
+    ];
+    foreach ($specialRequirements as $requirement) $specialFields['berkas_' . $requirement['id']] = new CURLFile($pdf, 'application/pdf', 'persyaratan-pindah-' . $requirement['id'] . '.pdf');
+    [$status, , $headers] = $request('/warga/surat/ajukan-khusus', $specialFields);
+    $assert($status === 302 && preg_match('#Location: /warga/pengajuan\r?$#m', $headers) === 1, 'Form gabungan tidak mengirim pengajuan dengan berkas lengkap.');
+    $specialRequest = Database::fetch('SELECT id, status FROM pengajuan_surat WHERE pemohon_user_id = :user_id AND jenis_surat_id = :type_id ORDER BY id DESC LIMIT 1', ['user_id' => $user['id'], 'type_id' => $specialType['id']]);
+    $assert($specialRequest && $specialRequest['status'] === 'diajukan', 'Pengajuan surat khusus dengan lampiran tidak terkirim otomatis.');
+    $letterIds[] = (int) $specialRequest['id'];
+    foreach (Database::fetchAll('SELECT path FROM berkas_surat WHERE pengajuan_id = :id', ['id' => $specialRequest['id']]) as $specialFile) $storedFiles[] = dirname(__DIR__) . '/' . $specialFile['path'];
 
     [$status, $formPage] = $request('/warga/bansos/daftar');
     $benefitFields = [
@@ -205,18 +264,85 @@ try {
     $assert($fileStatus === 200 && str_contains($fileHeaders, 'Content-Type: application/pdf') && str_starts_with($fileBody, '%PDF-1.4'), 'Pengelola tidak dapat membuka lampiran secara privat.');
     [$wargaFileStatus] = $request('/pengelola/pendaftar/verifikasi?berkas=' . $benefitFileId);
     $assert($wargaFileStatus === 403, 'Akses lampiran pengelola tidak ditolak untuk role warga.');
+
+    [$status, $operatorLogin] = $operatorRequest('/login');
+    [$status] = $operatorRequest('/login', ['_csrf' => $csrf($operatorLogin), 'identifier' => 'operator@desa.test', 'password' => 'Demo@12345']);
+    $assert($status === 302, 'Login operator demo gagal.');
+    [$status, $operatorQueue] = $operatorRequest('/operator/pengajuan');
+    $assert($status === 200 && str_contains($operatorQueue, 'Kode surat') && str_contains($operatorQueue, 'Nama pemohon') && str_contains($operatorQueue, (string) $letterId), 'Antrean surat operator tidak menampilkan data pengajuan.');
+    [$status, $operatorDetail] = $operatorRequest('/operator/pengajuan/detail?id=' . $letterId);
+    $assert($status === 200 && str_contains($operatorDetail, 'Berkas persyaratan') && str_contains($operatorDetail, 'Buka berkas'), 'Detail surat operator tidak menampilkan lampiran.');
+    $letterFileId = (int) (Database::fetch('SELECT id FROM berkas_surat WHERE pengajuan_id = :id LIMIT 1', ['id' => $letterId])['id'] ?? 0);
+    [$fileStatus, $fileBody, $fileHeaders] = $operatorRequest('/operator/pengajuan/detail?id=' . $letterId . '&berkas=' . $letterFileId);
+    $assert($fileStatus === 200 && str_contains($fileHeaders, 'Content-Type: application/pdf') && str_starts_with($fileBody, '%PDF-1.4'), 'Operator tidak dapat membuka lampiran surat secara privat.');
+    [$status, $reviewPage] = $operatorRequest('/operator/pengajuan/revisi?id=' . $letterId);
+    [$status, , $headers] = $operatorRequest('/operator/pengajuan/revisi?id=' . $letterId, [
+        '_csrf' => $csrf($reviewPage), 'pengajuan_id' => $letterId, 'keputusan' => 'setujui', 'kategori' => '', 'keterangan' => '',
+    ]);
+    $reviewedLetter = Database::fetch('SELECT status FROM pengajuan_surat WHERE id = :id', ['id' => $letterId]);
+    $assert($status === 302 && str_contains($headers, '/operator/pengajuan/draft?id=' . $letterId) && ($reviewedLetter['status'] ?? '') === 'draft_surat', 'Persetujuan operator tidak membuat status draft surat.');
+    $generatedDocument = Database::fetch('SELECT id, template_id FROM dokumen_surat WHERE pengajuan_id = :id ORDER BY versi DESC LIMIT 1', ['id' => $letterId]);
+    $assert($generatedDocument !== null, 'Draft surat otomatis tidak dibuat.');
+    $documentIds[] = (int) $generatedDocument['id'];
+    $templateIds[] = (int) $generatedDocument['template_id'];
+    [$status, $draftPage] = $operatorRequest('/operator/pengajuan/draft?id=' . $letterId);
+    $assert($status === 200 && str_contains($draftPage, 'Cetak / Simpan PDF') && str_contains($draftPage, 'Budi Santoso') && str_contains($draftPage, 'data-print'), 'Pratinjau cetak draft tidak menampilkan isi surat otomatis.');
+    [$status, , $headers] = $operatorRequest('/operator/pengajuan/draft?id=' . $letterId, [
+        '_csrf' => $csrf($draftPage), 'pengajuan_id' => $letterId,
+    ]);
+    $assert($status === 302 && str_contains($headers, '/kades/surat'), 'Operator tidak dapat meneruskan draft ke Kepala Desa.');
+    [$status, $headLogin] = $headRequest('/login');
+    [$status] = $headRequest('/login', ['_csrf' => $csrf($headLogin), 'identifier' => 'kades@desa.test', 'password' => 'Demo@12345']);
+    $assert($status === 302, 'Login Kepala Desa demo gagal.');
+    [$status, $headQueue] = $headRequest('/kades/surat');
+    $assert($status === 200 && str_contains($headQueue, (string) $letterId) && str_contains($headQueue, 'Tinjau'), 'Draft tidak muncul pada antrean tanda tangan Kepala Desa.');
+    [$status, $headDetail] = $headRequest('/kades/surat/detail?id=' . $letterId);
+    $assert($status === 200 && str_contains($headDetail, 'Passphrase tanda tangan Kepala Desa') && str_contains($headDetail, 'Budi Santoso'), 'Kepala Desa tidak dapat meninjau draft dan formulir TTD.');
+    [$status, , $headers] = $headRequest('/kades/surat/detail?id=' . $letterId, [
+        '_csrf' => $csrf($headDetail), 'pengajuan_id' => $letterId, 'passphrase' => 'Kades@TTD2026',
+    ]);
+    $assert($status === 302 && preg_match('#Location: /verifikasi\?token=([a-f0-9]{32})#', $headers, $tokenMatch) === 1, 'Kepala Desa gagal menandatangani draft atau token publik tidak dibuat.');
+    $signedDocument = Database::fetch('SELECT id, nomor_surat, status FROM dokumen_surat WHERE pengajuan_id = :id ORDER BY versi DESC LIMIT 1', ['id' => $letterId]);
+    $signedRequest = Database::fetch('SELECT status FROM pengajuan_surat WHERE id = :id', ['id' => $letterId]);
+    $signature = Database::fetch('SELECT id FROM tanda_tangan_digital WHERE dokumen_surat_id = :id LIMIT 1', ['id' => $signedDocument['id']]);
+    $assert($signedDocument && $signedDocument['status'] === 'final' && $signedDocument['nomor_surat'] !== null && ($signedRequest['status'] ?? '') === 'selesai' && $signature, 'Nomor surat, tanda tangan, atau status selesai tidak tersimpan.');
+    $signatureIds[] = (int) $signature['id'];
+    [$status, $verifyPage] = $request('/verifikasi?token=' . $tokenMatch[1]);
+    $assert($status === 200 && str_contains($verifyPage, 'Tanda tangan valid') && str_contains($verifyPage, (string) $signedDocument['nomor_surat']), 'Verifikasi publik tidak mengonfirmasi tanda tangan digital.');
+    [$status, $issuedDocuments] = $request('/warga/surat/dokumen');
+    $assert($status === 200 && str_contains($issuedDocuments, (string) $signedDocument['nomor_surat']) && str_contains($issuedDocuments, 'Buka surat'), 'Dokumen digital yang sudah terbit tidak muncul pada akun warga.');
+    [$status, $issuedDocument] = $request('/warga/surat/dokumen?id=' . $letterId);
+    $assert($status === 200 && str_contains($issuedDocument, 'Cetak / Simpan PDF') && str_contains($issuedDocument, $tokenMatch[1]) && str_contains($issuedDocument, 'Budi Santoso'), 'Pratinjau surat final atau kode verifikasi tidak tersedia bagi pemohon.');
+    [$status, $historyPage] = $request('/warga/pengajuan?periode=minggu&status=selesai');
+    $assert($status === 200 && str_contains($historyPage, '7 hari terakhir') && str_contains($historyPage, (string) $letterId), 'Filter histori surat warga tidak menampilkan pengajuan sesuai status/periode.');
+    [$status, $trackingPage] = $request('/warga/surat/tracking?id=' . $letterId);
+    $assert($status === 200 && str_contains($trackingPage, 'Draft surat dibuat') && str_contains($trackingPage, 'RIWAYAT AKTIVITAS'), 'Linimasa progres surat warga tidak tampil.');
+    [$wargaOperatorStatus] = $request('/operator/pengajuan');
+    $assert($wargaOperatorStatus === 403, 'Akses interface operator tidak ditolak untuk role warga.');
+    [$status, $revisionPage] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id']);
+    [$status] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id'], [
+        '_csrf' => $csrf($revisionPage), 'pengajuan_id' => (int) $specialRequest['id'], 'keputusan' => 'revisi', 'kategori' => 'ktp_buram', 'keterangan' => 'Unggah ulang foto KTP dengan tulisan terlihat jelas.',
+    ]);
+    $revisedLetter = Database::fetch('SELECT status, catatan_petugas FROM pengajuan_surat WHERE id = :id', ['id' => $specialRequest['id']]);
+    $assert($status === 302 && ($revisedLetter['status'] ?? '') === 'perlu_revisi' && str_contains((string) $revisedLetter['catatan_petugas'], 'Ktp buram'), 'Keputusan revisi operator tidak tercatat dengan kategori dan keterangan.');
+
     [$status] = $request('/warga/bansos/daftar', $benefitFields);
     $assert($status === 302, 'Pendaftaran duplikat tidak kembali dengan validasi.');
     $duplicateNotice = Database::fetch('SELECT COUNT(*) AS jumlah FROM pendaftaran_bansos WHERE program_id = :program_id AND kk_id = (SELECT kk_id FROM penduduk WHERE id = :person_id)', ['program_id' => $program['id'], 'person_id' => $user['penduduk_id']]);
     $assert((int) $duplicateNotice['jumlah'] === 1, 'Batas satu pendaftaran per KK tidak ditegakkan.');
 
-    echo "PASS: surat umum/khusus tersimpan dan terkirim; pendaftaran bansos terunggah, terkirim, muncul di A4.2, dan duplikasi per KK dibatasi.\n";
+    echo "PASS: pengajuan surat dan bansos warga; antrean, lampiran privat, persetujuan, draft otomatis, serta pembatasan role operator.\n";
 } finally {
     foreach ($storedFiles as $path) if (is_file($path)) unlink($path);
+    foreach ($signatureIds as $id) Database::query('DELETE FROM tanda_tangan_digital WHERE id = :id', ['id' => $id]);
+    foreach ($documentIds as $id) Database::query('DELETE FROM dokumen_surat WHERE id = :id', ['id' => $id]);
+    foreach ($templateIds as $id) Database::query('DELETE FROM template_surat WHERE id = :id', ['id' => $id]);
     foreach ($letterIds as $id) Database::query('DELETE FROM pengajuan_surat WHERE id = :id', ['id' => $id]);
     foreach ($benefitIds as $id) Database::query('DELETE FROM pendaftaran_bansos WHERE id = :id', ['id' => $id]);
     if ($testProgramId !== null) Database::query('DELETE FROM program_bansos WHERE id = :id', ['id' => $testProgramId]);
     if (is_file($pdf)) unlink($pdf);
     if (is_file($cookie)) unlink($cookie);
     if (is_file($managerCookie)) unlink($managerCookie);
+    if (is_file($operatorCookie)) unlink($operatorCookie);
+    if (is_file($headCookie)) unlink($headCookie);
 }

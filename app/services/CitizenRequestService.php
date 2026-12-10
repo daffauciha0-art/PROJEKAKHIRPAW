@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Core\Database;
+use App\Core\Env;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -19,9 +20,56 @@ final class CitizenRequestService
     public static function letterTypes(string $category): array
     {
         return Database::fetchAll(
-            'SELECT id, nama, kategori FROM jenis_surat WHERE kategori = :kategori AND aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama',
+            'SELECT id, kode, nama, kategori FROM jenis_surat WHERE kategori = :kategori AND aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6',
             ['kategori' => $category]
         );
+    }
+
+    public static function letterCatalog(): array
+    {
+        return Database::fetchAll(
+            'SELECT id, kode, nama, kategori FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6'
+        );
+    }
+
+    public static function letterTypeRequirements(int $typeId): array
+    {
+        return Database::fetchAll(
+            'SELECT ps.id, ps.nama, ps.wajib, ps.tipe_berkas, ps.maks_ukuran_kb FROM persyaratan_surat ps JOIN jenis_surat js ON js.id = ps.jenis_surat_id WHERE js.id = :type_id AND js.aktif = 1 AND js.deleted_at IS NULL AND js.id IN (SELECT allowed.id FROM (SELECT id FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6) AS allowed) ORDER BY ps.urutan, ps.id',
+            ['type_id' => $typeId]
+        );
+    }
+
+    public static function citizenLetterRows(int $userId, string $query = '', string $period = 'semua', string $status = ''): array
+    {
+        $allowedPeriods = ['semua', 'minggu', 'bulan'];
+        $period = in_array($period, $allowedPeriods, true) ? $period : 'semua';
+        $from = match ($period) {
+            'minggu' => (new \DateTimeImmutable('-7 days'))->format('Y-m-d H:i:s'),
+            'bulan' => (new \DateTimeImmutable('-1 month'))->format('Y-m-d H:i:s'),
+            default => '1970-01-01 00:00:00',
+        };
+        $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
+        $validStatuses = ['draft', 'diajukan', 'verifikasi', 'perlu_revisi', 'ditolak', 'draft_surat', 'menunggu_ttd', 'dikembalikan', 'ditandatangani', 'selesai', 'dibatalkan'];
+        if (!in_array($status, $validStatuses, true)) $status = '';
+        return Database::fetchAll(
+            'SELECT p.id, p.nomor_tiket, p.status, p.created_at, p.updated_at, js.kode AS kode_jenis, js.nama AS jenis_surat FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id WHERE p.pemohon_user_id = :user_id AND p.created_at >= :from_date AND (:status = \'\' OR p.status = :status_filter) AND (:empty = \'\' OR p.nomor_tiket LIKE :ticket OR js.nama LIKE :jenis) ORDER BY p.created_at DESC, p.id DESC LIMIT 100',
+            ['user_id' => $userId, 'from_date' => $from, 'status' => $status, 'status_filter' => $status, 'empty' => $query, 'ticket' => $search, 'jenis' => $search]
+        );
+    }
+
+    public static function citizenLetterTracking(int $userId, int $requestId): ?array
+    {
+        $request = Database::fetch(
+            'SELECT p.id, p.nomor_tiket, p.status, p.data_form, p.catatan_petugas, p.created_at, p.diajukan_at, js.kode, js.nama AS jenis_surat FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id WHERE p.id = :id AND p.pemohon_user_id = :user_id',
+            ['id' => $requestId, 'user_id' => $userId]
+        );
+        if (!$request) return null;
+        $request['riwayat'] = Database::fetchAll(
+            'SELECT dari_status, ke_status, catatan, created_at FROM riwayat_status_surat WHERE pengajuan_id = :id ORDER BY created_at, id',
+            ['id' => $requestId]
+        );
+        return $request;
     }
 
     public static function householdMembers(int $userId): array
@@ -71,6 +119,236 @@ final class CitizenRequestService
         );
     }
 
+    public static function operatorLetterMetrics(): array
+    {
+        return Database::fetch(
+            "SELECT COUNT(*) AS total, SUM(status IN ('diajukan','verifikasi')) AS menunggu, SUM(status = 'perlu_revisi') AS revisi, SUM(status = 'ditolak') AS ditolak, SUM(status IN ('selesai','ditandatangani')) AS selesai, SUM(status = 'draft_surat') AS draft FROM pengajuan_surat"
+        ) ?? [];
+    }
+
+    public static function operatorLetterRows(string $query = ''): array
+    {
+        $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
+        return Database::fetchAll(
+            "SELECT p.id, p.nomor_tiket AS kode_surat, u.nama AS nama_pemohon, js.nama AS jenis_surat, p.status, DATE_FORMAT(COALESCE(p.diajukan_at, p.created_at), '%Y-%m-%d %H:%i') AS diajukan_at FROM pengajuan_surat p JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id WHERE p.status NOT IN ('draft','dibatalkan') AND (:empty = '' OR p.nomor_tiket LIKE :ticket OR u.nama LIKE :nama OR js.nama LIKE :jenis) ORDER BY FIELD(p.status, 'diajukan','verifikasi','perlu_revisi','draft_surat','menunggu_ttd','dikembalikan','ditandatangani','selesai','ditolak'), p.diajukan_at ASC, p.id DESC LIMIT 100",
+            ['empty' => $query, 'ticket' => $search, 'nama' => $search, 'jenis' => $search]
+        );
+    }
+
+    public static function operatorLetterDetail(int $requestId): ?array
+    {
+        $request = Database::fetch(
+            'SELECT p.id, p.nomor_tiket, p.status, p.data_form, p.catatan_pemohon, p.catatan_petugas, p.diajukan_at, p.created_at, js.kode AS kode_jenis, js.nama AS jenis_surat, u.nama AS nama_pemohon, u.nik AS nik_akun, pend.nama AS nama_subjek, pend.nik, kk.alamat FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN users u ON u.id = p.pemohon_user_id LEFT JOIN penduduk pend ON pend.id = p.subjek_penduduk_id LEFT JOIN kartu_keluarga kk ON kk.id = pend.kk_id WHERE p.id = :id',
+            ['id' => $requestId]
+        );
+        if (!$request) return null;
+        $request['berkas'] = Database::fetchAll(
+            'SELECT b.id, b.nama_asli, b.mime, b.ukuran_bytes, b.status_verifikasi, b.catatan, ps.nama AS persyaratan, ps.wajib FROM berkas_surat b LEFT JOIN persyaratan_surat ps ON ps.id = b.persyaratan_id WHERE b.pengajuan_id = :id ORDER BY b.created_at, b.id',
+            ['id' => $requestId]
+        );
+        $request['persyaratan'] = Database::fetchAll(
+            'SELECT ps.nama, ps.wajib, (SELECT COUNT(*) FROM berkas_surat b WHERE b.pengajuan_id = :id AND b.persyaratan_id = ps.id) AS jumlah_berkas FROM persyaratan_surat ps WHERE ps.jenis_surat_id = (SELECT jenis_surat_id FROM pengajuan_surat WHERE id = :request_id) ORDER BY ps.urutan, ps.id',
+            ['id' => $requestId, 'request_id' => $requestId]
+        );
+        return $request;
+    }
+
+    public static function operatorLetterFile(int $fileId): ?array
+    {
+        return Database::fetch(
+            'SELECT b.path, b.nama_asli, b.mime FROM berkas_surat b JOIN pengajuan_surat p ON p.id = b.pengajuan_id WHERE b.id = :id',
+            ['id' => $fileId]
+        );
+    }
+
+    public static function reviewLetter(int $operatorId, int $requestId, string $decision, string $reasonCategory, string $notes): void
+    {
+        $transitions = ['setujui' => 'draft_surat', 'revisi' => 'perlu_revisi', 'tolak' => 'ditolak'];
+        if (!isset($transitions[$decision])) throw new RuntimeException('Pilih keputusan verifikasi yang valid.');
+        $categories = ['nama_tidak_sesuai', 'ktp_buram', 'dokumen_rusak', 'berkas_tidak_lengkap', 'lainnya'];
+        if ($decision !== 'setujui' && !in_array($reasonCategory, $categories, true)) {
+            throw new RuntimeException('Pilih kategori alasan revisi atau penolakan.');
+        }
+        $notes = mb_substr(trim($notes), 0, 2000);
+        if ($decision !== 'setujui' && $notes === '') throw new RuntimeException('Keterangan perbaikan wajib diisi.');
+
+        Database::transaction(static function (PDO $pdo) use ($operatorId, $requestId, $decision, $reasonCategory, $notes, $transitions): void {
+            $request = Database::fetch(
+                'SELECT p.id, p.status, p.data_form, p.catatan_pemohon, p.jenis_surat_id, u.nama AS nama_pemohon, COALESCE(pend.nik, u.nik, "") AS nik, COALESCE(pend.nama, u.nama) AS nama_subjek, js.kode, js.nama AS jenis_surat FROM pengajuan_surat p JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id LEFT JOIN penduduk pend ON pend.id = p.subjek_penduduk_id WHERE p.id = :id FOR UPDATE',
+                ['id' => $requestId]
+            );
+            if (!$request || !in_array($request['status'], ['diajukan', 'verifikasi'], true)) {
+                throw new RuntimeException('Pengajuan tidak ditemukan atau sudah diproses.');
+            }
+            if ($decision === 'setujui') {
+                $missing = Database::fetch(
+                    'SELECT ps.nama FROM persyaratan_surat ps LEFT JOIN berkas_surat b ON b.pengajuan_id = :id AND b.persyaratan_id = ps.id WHERE ps.jenis_surat_id = :type_id AND ps.wajib = 1 AND b.id IS NULL LIMIT 1',
+                    ['id' => $requestId, 'type_id' => $request['jenis_surat_id']]
+                );
+                if ($missing) throw new RuntimeException('Berkas wajib belum lengkap: ' . $missing['nama'] . '.');
+
+                $template = Database::fetch('SELECT id, konten_html FROM template_surat WHERE jenis_surat_id = :id AND aktif = 1 ORDER BY versi DESC LIMIT 1', ['id' => $request['jenis_surat_id']]);
+                if (!$template) {
+                    $templateHtml = '<article><h1>{{jenis_surat}}</h1><p>Nomor: {{kode_surat}}</p><p>Yang bertanda tangan menerangkan bahwa:</p><p>Nama: {{nama}}</p><p>NIK: {{nik}}</p><p>Alamat: {{alamat}}</p><p>Keperluan: {{keperluan}}</p><p>Demikian surat keterangan ini dibuat untuk dipergunakan sebagaimana mestinya.</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>________________________</b></div></article>';
+                    $version = Database::fetch('SELECT COALESCE(MAX(versi), 0) + 1 AS next_version FROM template_surat WHERE jenis_surat_id = :id', ['id' => $request['jenis_surat_id']]);
+                    $insertTemplate = $pdo->prepare('INSERT INTO template_surat (jenis_surat_id, versi, judul, konten_html, aktif, dibuat_oleh) VALUES (:type_id, :version, :title, :content, 1, :user_id)');
+                    $insertTemplate->execute(['type_id' => $request['jenis_surat_id'], 'version' => (int) $version['next_version'], 'title' => 'Template Sistem - ' . $request['jenis_surat'], 'content' => $templateHtml, 'user_id' => $operatorId]);
+                    $templateId = (int) $pdo->lastInsertId();
+                } else {
+                    $templateId = (int) $template['id'];
+                }
+                $form = json_decode((string) $request['data_form'], true);
+                $form = is_array($form) ? $form : [];
+                $escape = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+                $values = [
+                    '{{jenis_surat}}' => $escape($request['jenis_surat']),
+                    '{{kode_surat}}' => $escape($request['kode']),
+                    '{{nama}}' => $escape($request['nama_subjek']),
+                    '{{nik}}' => $escape($request['nik']),
+                    '{{alamat}}' => $escape($request['alamat'] ?? ''),
+                    '{{keperluan}}' => $escape($form['keperluan'] ?? $request['catatan_pemohon'] ?? ''),
+                ];
+                $content = strtr((string) ($template['konten_html'] ?? $templateHtml), $values);
+                $latest = Database::fetch('SELECT COALESCE(MAX(versi), 0) + 1 AS next_version FROM dokumen_surat WHERE pengajuan_id = :id', ['id' => $requestId]);
+                $insertDocument = $pdo->prepare("INSERT INTO dokumen_surat (pengajuan_id, versi, template_id, konten_html, hash_sha256, status, dibuat_oleh) VALUES (:request_id, :version, :template_id, :content, :hash, 'draft', :user_id)");
+                $insertDocument->execute(['request_id' => $requestId, 'version' => (int) $latest['next_version'], 'template_id' => $templateId, 'content' => $content, 'hash' => hash('sha256', $content), 'user_id' => $operatorId]);
+            }
+            $newStatus = $transitions[$decision];
+            $categoryText = $decision === 'setujui' ? 'Disetujui' : str_replace('_', ' ', $reasonCategory);
+            $comment = $decision === 'setujui' ? 'Disetujui; draft surat otomatis dibuat.' : ucfirst($categoryText) . ': ' . $notes;
+            $update = $pdo->prepare('UPDATE pengajuan_surat SET status = :status, catatan_petugas = :notes, ditangani_oleh = :operator_id WHERE id = :id');
+            $update->execute(['status' => $newStatus, 'notes' => $comment, 'operator_id' => $operatorId, 'id' => $requestId]);
+            $history = $pdo->prepare('INSERT INTO riwayat_status_surat (pengajuan_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, :old_status, :new_status, :user_id, :note)');
+            $history->execute(['id' => $requestId, 'old_status' => $request['status'], 'new_status' => $newStatus, 'user_id' => $operatorId, 'note' => $comment]);
+        });
+    }
+
+    public static function operatorLetterDraft(int $requestId): ?array
+    {
+        return Database::fetch(
+            'SELECT d.id, d.versi, d.konten_html, p.nomor_tiket, p.status, js.nama AS jenis_surat, u.nama AS nama_pemohon FROM dokumen_surat d JOIN pengajuan_surat p ON p.id = d.pengajuan_id JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN users u ON u.id = p.pemohon_user_id WHERE p.id = :id ORDER BY d.versi DESC LIMIT 1',
+            ['id' => $requestId]
+        );
+    }
+
+    public static function forwardLetterDraft(int $operatorId, int $requestId): void
+    {
+        Database::transaction(static function (PDO $pdo) use ($operatorId, $requestId): void {
+            $request = Database::fetch('SELECT id, status FROM pengajuan_surat WHERE id = :id FOR UPDATE', ['id' => $requestId]);
+            $document = Database::fetch('SELECT id, status FROM dokumen_surat WHERE pengajuan_id = :id ORDER BY versi DESC LIMIT 1 FOR UPDATE', ['id' => $requestId]);
+            if (!$request || $request['status'] !== 'draft_surat' || !$document || $document['status'] !== 'draft') {
+                throw new RuntimeException('Draft tidak tersedia untuk diteruskan ke Kepala Desa.');
+            }
+            Database::query("UPDATE dokumen_surat SET status = 'menunggu_ttd' WHERE id = :id", ['id' => $document['id']]);
+            Database::query("UPDATE pengajuan_surat SET status = 'menunggu_ttd' WHERE id = :id", ['id' => $requestId]);
+            $history = $pdo->prepare("INSERT INTO riwayat_status_surat (pengajuan_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, 'draft_surat', 'menunggu_ttd', :user_id, 'Draft diperiksa operator dan diteruskan ke Kepala Desa.')");
+            $history->execute(['id' => $requestId, 'user_id' => $operatorId]);
+        });
+    }
+
+    public static function headLetterRows(string $query = ''): array
+    {
+        $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
+        return Database::fetchAll(
+            "SELECT p.id, p.nomor_tiket, u.nama AS nama_pemohon, js.nama AS jenis_surat, d.id AS dokumen_id, d.versi, d.created_at FROM pengajuan_surat p JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id AND d.status = 'menunggu_ttd' WHERE p.status = 'menunggu_ttd' AND (:empty = '' OR p.nomor_tiket LIKE :ticket OR u.nama LIKE :nama OR js.nama LIKE :jenis) ORDER BY d.created_at, d.id LIMIT 100",
+            ['empty' => $query, 'ticket' => $search, 'nama' => $search, 'jenis' => $search]
+        );
+    }
+
+    public static function headLetterDetail(int $requestId): ?array
+    {
+        return Database::fetch(
+            "SELECT p.id, p.nomor_tiket, p.status, u.nama AS nama_pemohon, js.kode, js.nama AS jenis_surat, d.id AS dokumen_id, d.versi, d.konten_html, d.hash_sha256, d.status AS dokumen_status FROM pengajuan_surat p JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id AND d.status = 'menunggu_ttd' WHERE p.id = :id AND p.status = 'menunggu_ttd' ORDER BY d.versi DESC LIMIT 1",
+            ['id' => $requestId]
+        );
+    }
+
+    public static function signLetter(int $headId, int $requestId, string $passphrase, string $ip, string $userAgent): string
+    {
+        $user = Database::fetch('SELECT nama, ttd_passphrase_hash FROM users WHERE id = :id AND status = \'aktif\' AND deleted_at IS NULL', ['id' => $headId]);
+        if (!$user || !is_string($user['ttd_passphrase_hash']) || !password_verify($passphrase, $user['ttd_passphrase_hash'])) {
+            throw new RuntimeException('Passphrase tanda tangan tidak sesuai.');
+        }
+        $secret = base64_decode((string) Env::get('APP_KEY', ''), true);
+        if (!is_string($secret) || strlen($secret) !== 32) {
+            throw new RuntimeException('Kunci aplikasi belum siap untuk tanda tangan digital. Jalankan bin/generate-key.php.');
+        }
+
+        return Database::transaction(static function (PDO $pdo) use ($headId, $requestId, $ip, $userAgent, $secret): string {
+            $document = Database::fetch(
+                "SELECT d.id, d.hash_sha256, d.konten_html, js.kode, js.kode_klasifikasi FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id WHERE p.id = :id AND p.status = 'menunggu_ttd' AND d.status = 'menunggu_ttd' ORDER BY d.versi DESC LIMIT 1 FOR UPDATE",
+                ['id' => $requestId]
+            );
+            if (!$document) throw new RuntimeException('Draft tidak ditemukan atau sudah ditandatangani.');
+            $draftHash = hash('sha256', (string) $document['konten_html']);
+            if (!hash_equals((string) $document['hash_sha256'], $draftHash)) {
+                throw new RuntimeException('Isi draft berubah setelah diperiksa; minta operator membuat ulang draft.');
+            }
+
+            $year = (int) date('Y');
+            $counterKey = 'surat_' . $year;
+            $counter = $pdo->prepare('INSERT INTO penomoran (kunci, nilai) VALUES (:key, LAST_INSERT_ID(1)) ON DUPLICATE KEY UPDATE nilai = LAST_INSERT_ID(nilai + 1)');
+            $counter->execute(['key' => $counterKey]);
+            $sequence = (int) $pdo->lastInsertId();
+            $romanMonths = [1 => 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+            $number = sprintf('%03d/%s/%s/%s/%d', $sequence, $document['kode_klasifikasi'], $document['kode'], $romanMonths[(int) date('n')], $year);
+            $token = bin2hex(random_bytes(16));
+            $finalContent = '<p><b>Nomor Surat: ' . htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</b></p>'
+                . (string) $document['konten_html']
+                . '<div class="digital-signature"><p>Ditandatangani secara digital oleh ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
+            $actualHash = hash('sha256', $finalContent);
+            $updateDocument = $pdo->prepare("UPDATE dokumen_surat SET nomor_surat = :number, konten_html = :content, hash_sha256 = :hash, status = 'final' WHERE id = :id AND status = 'menunggu_ttd'");
+            $updateDocument->execute(['number' => $number, 'content' => $finalContent, 'hash' => $actualHash, 'id' => $document['id']]);
+            if ($updateDocument->rowCount() !== 1) throw new RuntimeException('Draft sudah diproses oleh pengguna lain.');
+
+            $signature = hash_hmac('sha256', $actualHash, $secret);
+            $insert = $pdo->prepare("INSERT INTO tanda_tangan_digital (dokumen_surat_id, penandatangan_user_id, hash_dokumen, signature, verify_token, status, ditandatangani_at, ip, user_agent) VALUES (:document_id, :user_id, :hash, :signature, :token, 'valid', NOW(), :ip, :user_agent)");
+            $insert->execute(['document_id' => $document['id'], 'user_id' => $headId, 'hash' => $actualHash, 'signature' => $signature, 'token' => $token, 'ip' => $ip, 'user_agent' => mb_substr($userAgent, 0, 255)]);
+            $pdo->prepare("UPDATE pengajuan_surat SET status = 'selesai', selesai_at = NOW() WHERE id = :id AND status = 'menunggu_ttd'")->execute(['id' => $requestId]);
+            $history = $pdo->prepare("INSERT INTO riwayat_status_surat (pengajuan_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, 'menunggu_ttd', 'selesai', :user_id, :note)");
+            $history->execute(['id' => $requestId, 'user_id' => $headId, 'note' => 'Surat ditandatangani secara digital. Nomor surat: ' . $number]);
+            return $token;
+        });
+    }
+
+    public static function verifyLetter(string $token): ?array
+    {
+        if (preg_match('/^[a-f0-9]{32}$/D', $token) !== 1) return null;
+        $record = Database::fetch(
+            "SELECT t.status AS signature_status, t.hash_dokumen, t.signature, t.ditandatangani_at, d.id AS document_id, d.nomor_surat, d.hash_sha256, d.konten_html, p.nomor_tiket, u.nama AS nama_pemohon, js.nama AS jenis_surat FROM tanda_tangan_digital t JOIN dokumen_surat d ON d.id = t.dokumen_surat_id JOIN pengajuan_surat p ON p.id = d.pengajuan_id JOIN users u ON u.id = p.pemohon_user_id JOIN jenis_surat js ON js.id = p.jenis_surat_id WHERE t.verify_token = :token LIMIT 1",
+            ['token' => $token]
+        );
+        if (!$record) return null;
+        $secret = base64_decode((string) Env::get('APP_KEY', ''), true);
+        $contentHash = hash('sha256', (string) $record['konten_html']);
+        $expected = is_string($secret) ? hash_hmac('sha256', (string) $record['hash_dokumen'], $secret) : '';
+        $record['valid'] = $record['signature_status'] === 'valid'
+            && is_string($secret) && strlen($secret) === 32
+            && hash_equals((string) $record['hash_sha256'], $contentHash)
+            && hash_equals((string) $record['hash_dokumen'], $contentHash)
+            && hash_equals((string) $record['signature'], $expected);
+        return $record;
+    }
+
+    public static function citizenIssuedLetters(int $userId): array
+    {
+        return Database::fetchAll(
+            "SELECT p.id, p.nomor_tiket, js.nama AS jenis_surat, d.nomor_surat, t.verify_token, t.ditandatangani_at FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id AND d.status = 'final' JOIN tanda_tangan_digital t ON t.dokumen_surat_id = d.id AND t.status = 'valid' WHERE p.pemohon_user_id = :user_id ORDER BY t.ditandatangani_at DESC, d.id DESC",
+            ['user_id' => $userId]
+        );
+    }
+
+    public static function citizenIssuedLetter(int $userId, int $requestId): ?array
+    {
+        $record = Database::fetch(
+            "SELECT p.id, p.nomor_tiket, d.nomor_surat, d.konten_html, t.verify_token, t.ditandatangani_at FROM pengajuan_surat p JOIN dokumen_surat d ON d.pengajuan_id = p.id AND d.status = 'final' JOIN tanda_tangan_digital t ON t.dokumen_surat_id = d.id AND t.status = 'valid' WHERE p.id = :id AND p.pemohon_user_id = :user_id ORDER BY d.versi DESC LIMIT 1",
+            ['id' => $requestId, 'user_id' => $userId]
+        );
+        if (!$record) return null;
+        $verified = self::verifyLetter((string) $record['verify_token']);
+        return $verified && !empty($verified['valid']) ? array_merge($record, ['valid' => true]) : null;
+    }
+
     public static function createLetter(int $userId, string|array $category, array $input): int
     {
         $allowedCategories = is_array($category) ? $category : [$category];
@@ -96,7 +374,7 @@ final class CitizenRequestService
         return Database::transaction(static function (PDO $pdo) use ($userId, $typeId, $subjectId, $allowedCategories, $reason, $formData, $input): int {
             $categoryPlaceholders = implode(',', array_fill(0, count($allowedCategories), '?'));
             $type = Database::fetch(
-                'SELECT id, kategori, sla_hari FROM jenis_surat WHERE id = ? AND kategori IN (' . $categoryPlaceholders . ') AND aktif = 1 AND deleted_at IS NULL',
+                'SELECT id, kategori, sla_hari FROM jenis_surat WHERE id = ? AND kategori IN (' . $categoryPlaceholders . ') AND aktif = 1 AND deleted_at IS NULL AND id IN (SELECT allowed.id FROM (SELECT id FROM jenis_surat WHERE aktif = 1 AND deleted_at IS NULL ORDER BY urutan, nama LIMIT 6) AS allowed)',
                 [$typeId, ...$allowedCategories]
             );
             $applicant = Database::fetch(
