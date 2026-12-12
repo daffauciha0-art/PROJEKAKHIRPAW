@@ -143,6 +143,15 @@ if ($path === '/login' && $method === 'POST') {
         $user = $statement->fetch() ?: null;
     }
     if ($user && $user['status'] === 'aktif' && password_verify($password, (string) $user['password_hash'])) {
+        $maintenance = db()?->prepare('SELECT nilai FROM pengaturan_sistem WHERE kunci = :key');
+        if ($maintenance) {
+            $maintenance->execute(['key' => 'app.maintenance']);
+            if ($maintenance->fetchColumn() === '1' && $user['role_kode'] !== 'super_admin') {
+                Session::flash('error', 'Aplikasi sedang dalam mode pemeliharaan. Hanya Super Admin yang dapat masuk sementara.');
+                header('Location: ' . url('login'));
+                exit;
+            }
+        }
         AuthService::recordLogin($identifier, Request::ip(), true, (int) $user['id'], (string) $user['role_kode']);
         Session::regenerate();
         unset($user['password_hash'], $user['status']);
@@ -554,6 +563,53 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
         }
         exit;
     }
+    if ($method === 'POST' && $interface['id'] === 'A6.5') {
+        $userId = filter_var(Request::input('user_id', 0), FILTER_VALIDATE_INT) ?: 0;
+        $action = (string) Request::input('aksi', '');
+        try {
+            if ($userId < 1) throw new RuntimeException('Pengguna tidak valid.');
+            $target = Database::fetch('SELECT u.id,r.kode AS role_kode FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=:id AND u.deleted_at IS NULL', ['id'=>$userId]);
+            if (!$target) throw new RuntimeException('Pengguna tidak ditemukan.');
+            if ($target['role_kode'] === 'super_admin' && (int)$target['id'] === (int)$user['id']) throw new RuntimeException('Akun Super Admin aktif tidak dapat dinonaktifkan atau diturunkan.');
+            if ($action === 'ubah_role') {
+                $roleId = filter_var(Request::input('role_id', 0), FILTER_VALIDATE_INT) ?: 0;
+                $role = Database::fetch('SELECT id,kode,nama FROM roles WHERE id=:id', ['id'=>$roleId]);
+                if (!$role) throw new RuntimeException('Role tidak valid.');
+                Database::query('UPDATE users SET role_id=:role,session_version=session_version+1,updated_at=NOW() WHERE id=:id', ['role'=>$roleId,'id'=>$userId]);
+                Database::query('INSERT INTO audit_log (user_id,peran,aksi,entitas,entitas_id,deskripsi,ip,user_agent) VALUES (:user,:role,:aksi,:entitas,:entity_id,:desc,:ip,:agent)', ['user'=>$user['id'],'role'=>'super_admin','aksi'=>'user.role.update','entitas'=>'users','entity_id'=>$userId,'desc'=>'Role pengguna diubah menjadi '.$role['nama'].'.','ip'=>Request::ip(),'agent'=>Request::userAgent()]);
+            } elseif ($action === 'ubah_status') {
+                $status = (string) Request::input('status','');
+                if (!in_array($status,['aktif','suspend','pending','ditolak'],true)) throw new RuntimeException('Status pengguna tidak valid.');
+                Database::query('UPDATE users SET status=:status,session_version=session_version+1,updated_at=NOW() WHERE id=:id', ['status'=>$status,'id'=>$userId]);
+                Database::query('INSERT INTO audit_log (user_id,peran,aksi,entitas,entitas_id,deskripsi,ip,user_agent) VALUES (:user,:role,:aksi,:entitas,:entity_id,:desc,:ip,:agent)', ['user'=>$user['id'],'role'=>'super_admin','aksi'=>'user.status.update','entitas'=>'users','entity_id'=>$userId,'desc'=>'Status pengguna diubah menjadi '.$status.'.','ip'=>Request::ip(),'agent'=>Request::userAgent()]);
+            } else throw new RuntimeException('Aksi pengguna tidak dikenal.');
+            Session::flash('success','Perubahan akun pengguna berhasil disimpan.');
+        } catch (Throwable $exception) {
+            Session::flash('error',$exception instanceof RuntimeException?$exception->getMessage():'Perubahan akun belum dapat disimpan.');
+        }
+        header('Location: '.url('admin/user')); exit;
+    }
+    if ($method === 'POST' && $interface['id'] === 'A6.10') {
+        try {
+            $directory=dirname(__DIR__).'/storage/backups';
+            if (!is_dir($directory)&&!mkdir($directory,0775,true)&&!is_dir($directory)) throw new RuntimeException('Folder backup tidak dapat dibuat.');
+            $name='backup-portal-desa-'.date('Ymd-His').'.sql'; $path=$directory.'/'.$name;
+            $exe='C:\xampp\mysql\bin\mysqldump.exe';
+            if (!is_file($exe)) throw new RuntimeException('mysqldump tidak ditemukan pada instalasi XAMPP.');
+            $host=Env::get('DB_HOST','127.0.0.1'); $port=Env::get('DB_PORT','3306'); $db=Env::get('DB_NAME','portal_desa'); $dbUser=Env::get('DB_USER','root'); $dbPass=Env::get('DB_PASS','');
+            $command=escapeshellarg($exe).' --host='.escapeshellarg($host).' --port='.escapeshellarg($port).' --user='.escapeshellarg($dbUser).($dbPass!==''?' --password='.escapeshellarg($dbPass):'').' --single-transaction --routines --triggers '.escapeshellarg($db).' > '.escapeshellarg($path).' 2>&1';
+            exec($command,$output,$code);
+            if ($code!==0||!is_file($path)||filesize($path)<20) throw new RuntimeException('Proses backup gagal: '.implode(' | ',array_slice($output,0,3)));
+            $size=(int)filesize($path); $hash=hash_file('sha256',$path);
+            Database::query('INSERT INTO backup_log (nama_file,ukuran_bytes,jenis,status,dibuat_oleh,catatan,sha256) VALUES (:file,:size,\'manual\',\'berhasil\',:user,:catatan,:hash)', ['file'=>$name,'size'=>$size,'user'=>$user['id'],'catatan'=>'Backup manual dibuat dari konsol Super Admin.','hash'=>$hash]);
+            Database::query('INSERT INTO audit_log (user_id,peran,aksi,entitas,deskripsi,ip,user_agent) VALUES (:user,:role,:aksi,:entitas,:desc,:ip,:agent)', ['user'=>$user['id'],'role'=>'super_admin','aksi'=>'backup.create','entitas'=>'backup','desc'=>'Backup database manual berhasil dibuat.','ip'=>Request::ip(),'agent'=>Request::userAgent()]);
+            Session::flash('success','Backup database berhasil dibuat: '.$name);
+        } catch (Throwable $exception) {
+            try { Database::query('INSERT INTO backup_log (nama_file,ukuran_bytes,jenis,status,dibuat_oleh,catatan) VALUES (:file,0,\'manual\',\'gagal\',:user,:catatan)', ['file'=>'backup-gagal-'.date('Ymd-His').'.sql','user'=>$user['id'],'catatan'=>$exception instanceof RuntimeException?$exception->getMessage():'Backup gagal.']); } catch (Throwable) {}
+            Session::flash('error',$exception instanceof RuntimeException?$exception->getMessage():'Backup database belum dapat dibuat.');
+        }
+        header('Location: '.url('admin/backup')); exit;
+    }
     render_page((string) $interface['title'], render_interface_screen($interface, $interfaceCatalog, $user), $user ? 'app' : 'public');
     exit;
 }
@@ -752,7 +808,7 @@ if (in_array($path, ['/dashboard', '/operator', '/pengelola', '/kades', '/admin'
     if ($greeting) {
         $mainContent .= '<div class="alert alert--success" role="status">' . e($greeting) . '</div>';
     }
-    $mainContent .= '<div class="welcome-line"><div><h2>Selamat pagi, ' . e(explode(' ', (string) ($user['nama'] ?? 'Warga'))[0]) . '.</h2><p>Berikut ringkasan layanan Anda hari ini.</p></div><span class="date-pill">◷ &nbsp; Jumat, 23 Oktober 2026</span></div><div class="metric-grid"><article class="metric-card metric-card--navy"><div class="metric-card__head"><span>Pengajuan diproses</span><span class="metric-icon">◷</span></div><strong>' . ($module === 'warga' ? '02' : '18') . '</strong><small><span class="metric-trend">↗ 12%</span> dari bulan lalu</small><div class="metric-line"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article><article class="metric-card"><div class="metric-card__head"><span>Menunggu tindakan</span><span class="metric-icon metric-icon--amber">!</span></div><strong>' . ($module === 'warga' ? '01' : '08') . '</strong><small>Perlu ditinjau hari ini</small><div class="metric-footnote">Periksa agar proses tetap lancar</div></article><article class="metric-card"><div class="metric-card__head"><span>Selesai bulan ini</span><span class="metric-icon metric-icon--green">✓</span></div><strong>' . ($module === 'warga' ? '04' : '126') . '</strong><small><span class="metric-trend">↗ 8%</span> dibanding bulan lalu</small><div class="metric-footnote">Pelayanan terus bergerak</div></article><article class="metric-card metric-card--accent"><div class="metric-card__head"><span>Program aktif</span><span class="metric-icon">⌂</span></div><strong>03</strong><small>Program bansos dibuka</small><a href="#" class="metric-link" data-menu="Program bansos">Lihat program <span>→</span></a></article></div><div class="dashboard-grid"><section class="data-panel"><div class="panel-heading"><div><span class="eyebrow">AKTIVITAS TERBARU</span><h3>Pengajuan terkini</h3></div><a href="#" data-menu="Pengajuan saya" class="text-link">Lihat semua <span>→</span></a></div><div class="table-scroll"><table class="data-table"><thead><tr><th>No. tiket</th><th>Layanan</th><th>Tanggal</th><th>Status</th><th></th></tr></thead><tbody><tr><td><b>SRT-202610-00042</b></td><td>Surat Keterangan Domisili</td><td>22 Okt 2026</td><td><span class="status status--warning">Menunggu verifikasi</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>BNS-202610-00018</b></td><td>Bantuan Sembako</td><td>18 Okt 2026</td><td><span class="status status--info">Survey dijadwalkan</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>SRT-202609-00031</b></td><td>Surat Keterangan Usaha</td><td>04 Okt 2026</td><td><span class="status status--success">Selesai</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr></tbody></table></div><div class="panel-foot"><span>Menampilkan 3 aktivitas terbaru</span><a href="#" data-menu="Pengajuan saya">Buka riwayat →</a></div></section><aside class="side-stack"><section class="announcement"><span class="announcement__icon">⌂</span><span class="eyebrow">INFO PROGRAM</span><h3>Bantuan Sembako<br>Periode 2026</h3><p>Pendaftaran dibuka hingga 30 Oktober 2026. Pastikan data keluarga Anda sudah sesuai.</p><a href="#" data-menu="Program bansos">Lihat persyaratan <span>→</span></a><div class="announcement__number">01</div></section><section class="help-panel"><div class="help-icon">?</div><div><b>Butuh bantuan?</b><p>Tim layanan kami siap membantu.</p><a href="' . e(url('bantuan')) . '">Buka pusat bantuan →</a></div></section></aside></div>';
+    $mainContent .= '<div class="welcome-line"><div><h2>Selamat pagi, ' . e(explode(' ', (string) ($user['nama'] ?? 'Warga'))[0]) . '.</h2><p>Berikut ringkasan layanan Anda hari ini.</p></div><span class="date-pill">◷ &nbsp; Jumat, 23 Oktober 2026</span></div><div class="metric-grid"><article class="metric-card metric-card--navy"><div class="metric-card__head"><span>Pengajuan diproses</span><span class="metric-icon">◷</span></div><strong>' . ($module === 'warga' ? '02' : '18') . '</strong><small><span class="metric-trend">↗ 12%</span> dari bulan lalu</small><div class="metric-line"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article><article class="metric-card"><div class="metric-card__head"><span>Menunggu tindakan</span><span class="metric-icon metric-icon--amber">!</span></div><strong>' . ($module === 'warga' ? '01' : '08') . '</strong><small>Perlu ditinjau hari ini</small><div class="metric-footnote">Periksa agar proses tetap lancar</div></article><article class="metric-card"><div class="metric-card__head"><span>Selesai bulan ini</span><span class="metric-icon metric-icon--green">✓</span></div><strong>' . ($module === 'warga' ? '04' : '126') . '</strong><small><span class="metric-trend">↗ 8%</span> dibanding bulan lalu</small><div class="metric-footnote">Pelayanan terus bergerak</div></article><article class="metric-card metric-card--accent"><div class="metric-card__head"><span>Program aktif</span><span class="metric-icon">⌂</span></div><strong>03</strong><small>Program bansos dibuka</small><a href="#" class="metric-link" data-menu="Program bansos">Lihat program <span>→</span></a></article></div><div class="dashboard-grid"><section class="data-panel"><div class="panel-heading"><div><span class="eyebrow">AKTIVITAS TERBARU</span><h3>Pengajuan terkini</h3></div><a href="#" data-menu="Pengajuan saya" class="text-link">Lihat semua <span>→</span></a></div><div class="table-scroll"><table class="data-table"><thead><tr><th>No. tiket</th><th>Layanan</th><th>Tanggal</th><th>Status</th><th></th></tr></thead><tbody><tr><td><b>SRT-202610-00042</b></td><td>Surat Keterangan Domisili</td><td>22 Okt 2026</td><td><span class="status status--warning">Menunggu verifikasi</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>BNS-202610-00018</b></td><td>Bantuan Sembako</td><td>18 Okt 2026</td><td><span class="status status--info">Survey dijadwalkan</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>SRT-202609-00031</b></td><td>Surat Keterangan Usaha</td><td>04 Okt 2026</td><td><span class="status status--success">Selesai</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr></tbody></table></div><div class="panel-foot"><span>Menampilkan 3 aktivitas terbaru</span><a href="#" data-menu="Pengajuan saya">Buka riwayat →</a></div></section><aside class="side-stack"><section class="announcement"><span class="announcement__icon">⌂</span><span class="eyebrow">INFO PROGRAM</span><h3>Bantuan Sembako<br>Periode 2026</h3><p>Pendaftaran dibuka hingga 30 Oktober 2026. Pastikan data keluarga Anda sudah sesuai.</p><a href="#" data-menu="Program bansos">Lihat persyaratan <span>→</span></a><div class="announcement__number">01</div></section><section class="help-panel"><div class="help-icon">?</div><div><b>Butuh bantuan?</b><p>Tim layanan kami siap membantu.</p><a href="' . e(url('bantuan')) . '">Buka pusat bantuan →</a></div></section></aside></div>';
     $content = '<div class="workspace"><aside class="workspace-sidebar"><a class="brand brand--sidebar" href="' . e(url()) . '"><span class="brand__seal">S</span><span><b>SUKAMAJU</b><small>PORTAL DIGITAL</small></span></a><div class="sidebar-caption">MENU UTAMA</div><nav class="workspace-nav">' . $menuHtml . '</nav><div class="sidebar-bottom"><div class="support-card"><span>?</span><b>Perlu bantuan?</b><small>Hubungi layanan warga</small><a href="' . e(url('bantuan')) . '">Pusat bantuan →</a></div><form method="post" action="' . e(url('logout')) . '">' . csrf_field() . '<button class="logout-button" type="submit"><span>↪</span> Keluar dari akun</button></form><div class="sidebar-version">Portal Desa Sukamaju <span>v1.0</span></div></div></aside><main class="workspace-main"><header class="mobile-topbar"><button type="button" class="menu-toggle" aria-expanded="false" aria-label="Buka menu">☰</button><span class="brand__seal">S</span><b>SUKAMAJU</b></header><div class="workspace-content">' . $mainContent . '</div></main></div><div class="toast-region" aria-live="polite"></div>';
     render_page('Ruang Kerja', $content, 'app');
     exit;

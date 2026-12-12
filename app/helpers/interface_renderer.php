@@ -29,13 +29,19 @@ function interface_rows(string $interfaceId, string $query): array
             );
         }
         if ($interfaceId === 'A6.5') {
-            return Database::fetchAll('SELECT u.id, u.nama, u.email, u.status, r.nama AS peran, u.created_at FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND (:q1 = :empty1 OR u.nama LIKE :q2 OR u.email LIKE :q3) ORDER BY u.created_at DESC LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
+            return Database::fetchAll("SELECT u.id, u.nama, u.email, u.status, r.kode AS kode_peran, r.nama AS peran, DATE_FORMAT(u.created_at, '%Y-%m-%d %H:%i') AS dibuat FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND (:q1 = :empty1 OR u.nama LIKE :q2 OR u.email LIKE :q3 OR r.nama LIKE :q4) ORDER BY u.created_at DESC LIMIT 100", ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search, 'q4' => $search]);
+        }
+        if ($interfaceId === 'A6.6') {
+            return Database::fetchAll('SELECT r.kode AS role, r.nama AS nama_role, COUNT(rp.permission_id) AS jumlah_permission FROM roles r LEFT JOIN role_permissions rp ON rp.role_id = r.id GROUP BY r.id, r.kode, r.nama ORDER BY r.nama');
         }
         if ($interfaceId === 'A6.8') {
             return Database::fetchAll('SELECT id, aksi, entitas, entitas_id, deskripsi, ip, created_at FROM audit_log WHERE (:q1 = :empty1 OR aksi LIKE :q2 OR deskripsi LIKE :q3) ORDER BY created_at DESC LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
         }
         if ($interfaceId === 'A6.7') {
-            return Database::fetchAll('SELECT id, tingkat, kode, nama, kepala_nama FROM wilayah WHERE deleted_at IS NULL ORDER BY tingkat, nama LIMIT 100');
+            return Database::fetchAll("SELECT w.id, w.tingkat, w.kode, w.nama, COALESCE(w.kepala_nama, '-') AS kepala, COALESCE(induk.nama, '-') AS induk FROM wilayah w LEFT JOIN wilayah induk ON induk.id = w.induk_id WHERE w.deleted_at IS NULL AND (:q1 = :empty1 OR w.kode LIKE :q2 OR w.nama LIKE :q3) ORDER BY FIELD(w.tingkat,'dusun','rw','rt'), w.nama LIMIT 100", ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
+        }
+        if ($interfaceId === 'A6.10') {
+            return Database::fetchAll("SELECT b.id,b.nama_file,b.jenis,b.status,ROUND(b.ukuran_bytes/1024,1) AS ukuran_kb,COALESCE(u.nama,'Sistem') AS dibuat_oleh,b.created_at FROM backup_log b LEFT JOIN users u ON u.id=b.dibuat_oleh ORDER BY b.created_at DESC,b.id DESC LIMIT 100");
         }
     } catch (Throwable) {
         return [];
