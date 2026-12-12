@@ -359,11 +359,11 @@ final class CitizenRequestService
             $romanMonths = [1 => 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
             $number = sprintf('%03d/%s/%s/%s/%d', $sequence, $document['kode_klasifikasi'], $document['kode'], $romanMonths[(int) date('n')], $year);
             $token = bin2hex(random_bytes(16));
-            $finalContent = str_replace(
-                htmlspecialchars((string) $document['nomor_tiket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-                htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'),
-                (string) $document['konten_html']
-            ) . '<div class="digital-signature"><p>Ditandatangani secara digital oleh ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
+            $draftContent = (string) $document['konten_html'];
+            $draftContent = preg_replace('/<p class="letter-number">\s*Nomor:\s*[^<]*<\/p>/u', '<p class="letter-number">Nomor: ' . htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>', $draftContent) ?? $draftContent;
+            $draftContent = preg_replace('/<p>Nomor:\s*(?:SKD|SKU|SKTM|NIKAH|PINDAH)<\/p>/u', '<p>Nomor: ' . htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>', $draftContent) ?? $draftContent;
+            $draftContent = str_replace(htmlspecialchars((string) $document['nomor_tiket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8'), $draftContent);
+            $finalContent = $draftContent . '<div class="digital-signature"><p>Ditandatangani secara digital oleh ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
             $actualHash = hash('sha256', $finalContent);
             $updateDocument = $pdo->prepare("UPDATE dokumen_surat SET nomor_surat = :number, konten_html = :content, hash_sha256 = :hash, status = 'final' WHERE id = :id AND status = 'menunggu_ttd'");
             $updateDocument->execute(['number' => $number, 'content' => $finalContent, 'hash' => $actualHash, 'id' => $document['id']]);
@@ -372,6 +372,7 @@ final class CitizenRequestService
             $signature = hash_hmac('sha256', $actualHash, $secret);
             $insert = $pdo->prepare("INSERT INTO tanda_tangan_digital (dokumen_surat_id, penandatangan_user_id, hash_dokumen, signature, verify_token, status, ditandatangani_at, ip, user_agent) VALUES (:document_id, :user_id, :hash, :signature, :token, 'valid', NOW(), :ip, :user_agent)");
             $insert->execute(['document_id' => $document['id'], 'user_id' => $headId, 'hash' => $actualHash, 'signature' => $signature, 'token' => $token, 'ip' => $ip, 'user_agent' => mb_substr($userAgent, 0, 255)]);
+            return $token;
         });
     }
 
@@ -397,7 +398,7 @@ final class CitizenRequestService
     public static function citizenIssuedLetters(int $userId): array
     {
         return Database::fetchAll(
-            "SELECT p.id, p.nomor_tiket, js.nama AS jenis_surat, d.nomor_surat, t.verify_token, t.ditandatangani_at FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id AND d.status = 'final' JOIN tanda_tangan_digital t ON t.dokumen_surat_id = d.id AND t.status = 'valid' WHERE p.pemohon_user_id = :user_id ORDER BY t.ditandatangani_at DESC, d.id DESC",
+            "SELECT p.id, p.nomor_tiket, js.nama AS jenis_surat, d.nomor_surat, t.verify_token, t.ditandatangani_at FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id JOIN dokumen_surat d ON d.pengajuan_id = p.id AND d.status = 'final' JOIN tanda_tangan_digital t ON t.dokumen_surat_id = d.id AND t.status = 'valid' JOIN users head_user ON head_user.id = t.penandatangan_user_id JOIN roles head_role ON head_role.id = head_user.role_id WHERE p.pemohon_user_id = :user_id AND head_role.kode = 'kepala_desa' ORDER BY t.ditandatangani_at DESC, d.id DESC",
             ['user_id' => $userId]
         );
     }
@@ -411,6 +412,25 @@ final class CitizenRequestService
         if (!$record) return null;
         $verified = self::verifyLetter((string) $record['verify_token']);
         return $verified && !empty($verified['valid']) ? array_merge($record, ['valid' => true]) : null;
+    }
+
+    public static function citizenIssuedBenefits(int $userId): array
+    {
+        return Database::fetchAll(
+            "SELECT p.id, p.nomor_tiket, pr.nama AS jenis_surat, sk.nomor_sk, sk.konten_html, t.verify_token, t.ditandatangani_at FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id JOIN sk_bansos_penerima sp ON sp.pendaftaran_id = p.id JOIN sk_bansos sk ON sk.id = sp.sk_id JOIN tanda_tangan_digital t ON t.sk_bansos_id = sk.id AND t.status = 'valid' JOIN users head_user ON head_user.id = t.penandatangan_user_id JOIN roles head_role ON head_role.id = head_user.role_id WHERE p.pemohon_user_id = :user_id AND sk.status = 'disetujui' AND head_role.kode = 'kepala_desa' ORDER BY t.ditandatangani_at DESC, sk.id DESC",
+            ['user_id' => $userId]
+        );
+    }
+
+    public static function citizenIssuedBenefit(int $userId, int $applicationId): ?array
+    {
+        $record = Database::fetch(
+            "SELECT p.id, p.nomor_tiket, pr.nama AS jenis_surat, sk.nomor_sk, sk.konten_html, t.verify_token, t.ditandatangani_at FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id JOIN sk_bansos_penerima sp ON sp.pendaftaran_id = p.id JOIN sk_bansos sk ON sk.id = sp.sk_id JOIN tanda_tangan_digital t ON t.sk_bansos_id = sk.id AND t.status = 'valid' JOIN users head_user ON head_user.id = t.penandatangan_user_id JOIN roles head_role ON head_role.id = head_user.role_id WHERE p.id = :id AND p.pemohon_user_id = :user_id AND sk.status = 'disetujui' AND head_role.kode = 'kepala_desa' LIMIT 1",
+            ['id' => $applicationId, 'user_id' => $userId]
+        );
+        if (!$record) return null;
+        $verified = self::verifyBenefitSk((string) $record['verify_token']);
+        return $verified && !empty($verified['valid']) ? array_merge($record, ['nomor_surat' => $record['nomor_sk'], 'valid' => true]) : null;
     }
 
     public static function createLetter(int $userId, string|array $category, array $input): int
@@ -794,7 +814,7 @@ final class CitizenRequestService
             $insertAssessment->execute(['id' => $applicationId, 'manager' => $managerId, 'total' => $total, 'hasil' => $assessmentResult, 'notes' => $notes]);
             $assessmentId = (int) Database::fetch('SELECT id FROM penilaian_bansos WHERE pendaftaran_id = :id', ['id' => $applicationId])['id'];
             $pdo->prepare('DELETE FROM penilaian_bansos_detail WHERE penilaian_id = :id')->execute(['id' => $assessmentId]);
-            $detailInsert = $pdo->prepare('INSERT INTO penilaian_bansos_detail (penilaian_id, kriteria_id, opsi_id, skor, nilai_terbobot, catatan) VALUES (:assessment, :criterion, :option, :score, :weighted, :note)');
+                                                                                                                                                         $detailInsert = $pdo->prepare('INSERT INTO penilaian_bansos_detail (penilaian_id, kriteria_id, opsi_id, skor, nilai_terbobot, catatan) VALUES (:assessment, :criterion, :option, :score, :weighted, :note)');
             foreach ($detailRows as [$criterionId, $optionId, $score, $weighted, $note]) {
                 $detailInsert->execute(['assessment' => $assessmentId, 'criterion' => $criterionId, 'option' => $optionId, 'score' => $score, 'weighted' => $weighted, 'note' => mb_substr($note, 0, 255)]);
             }
@@ -804,7 +824,9 @@ final class CitizenRequestService
             $pdo->prepare("INSERT INTO riwayat_status_bansos (pendaftaran_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, :old, :new, :user, :notes)")->execute(['id' => $applicationId, 'old' => $oldStatus, 'new' => $newStatus, 'user' => $managerId, 'notes' => $notes]);
 
             $sk = $pdo->prepare("INSERT INTO sk_bansos (program_id, judul, status, diajukan_oleh, catatan_kades, konten_html) VALUES (:program, :title, 'menunggu_approval', :manager, NULL, :content)");
-            $skContent = '<article><h1>Jadwal dan Hasil Survey Bansos</h1><p><b>Nomor tiket:</b> ' . htmlspecialchars((string) $application['nomor_tiket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Pemohon:</b> ' . htmlspecialchars((string) $application['nama_pemohon'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Program:</b> ' . htmlspecialchars((string) $application['program'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Jadwal survey:</b> ' . htmlspecialchars($scheduleValue, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Hasil survey:</b> ' . nl2br(htmlspecialchars($result, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) . '</p><p><b>Kondisi rumah:</b> ' . htmlspecialchars($houseCondition, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Rekomendasi:</b> ' . htmlspecialchars($recommendation, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Skor akhir:</b> ' . number_format($total, 2, ',', '.') . ' (' . $assessmentResult . ')</p><div class="digital-signature"><p>Ditandatangani oleh Pengelola Bansos: ' . htmlspecialchars((string) $manager['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p></div></article>';
+            $months = ['01'=>'Januari','02'=>'Februari','03'=>'Maret','04'=>'April','05'=>'Mei','06'=>'Juni','07'=>'Juli','08'=>'Agustus','09'=>'September','10'=>'Oktober','11'=>'November','12'=>'Desember'];
+            $month = $months[date('m')] ?? date('m');
+            $skContent = '<article class="official-letter"><header class="letter-kop"><img src="/img/logo.svg" alt="Lambang Desa Sukamaju"><div><p><b>PEMERINTAH KABUPATEN BANDUNG</b></p><p><b>KECAMATAN MAJALAYA</b></p><p><b>DESA SUKAMAJU</b></p><small>Alamat: Jl. Raya Sukamaju</small></div></header><div class="letter-rule"></div><h1>SURAT KEPUTUSAN BANTUAN SOSIAL</h1><p class="letter-number">Nomor: Menunggu penomoran</p><table class="letter-identity"><tbody><tr><th>Nomor Tiket</th><td>:</td><td>' . htmlspecialchars((string) $application['nomor_tiket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td></tr><tr><th>Pemohon</th><td>:</td><td>' . htmlspecialchars((string) $application['nama_pemohon'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td></tr><tr><th>Program</th><td>:</td><td>' . htmlspecialchars((string) $application['program'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td></tr><tr><th>Jadwal Survey</th><td>:</td><td>' . htmlspecialchars($scheduleValue, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td></tr><tr><th>Kondisi Rumah</th><td>:</td><td>' . htmlspecialchars($houseCondition, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td></tr><tr><th>Rekomendasi</th><td>:</td><td>' . htmlspecialchars($recommendation, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</td></tr><tr><th>Skor Akhir</th><td>:</td><td>' . number_format($total, 2, ',', '.') . ' (' . $assessmentResult . ')</td></tr></tbody></table><p><b>Hasil Survey:</b><br>' . nl2br(htmlspecialchars($result, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) . '</p><p>Dokumen ini ditetapkan berdasarkan hasil verifikasi, survey lapangan, dan penilaian program bantuan sosial.</p><div class="letter-signature"><p>{{tanggal_surat}}</p><p>Pengelola Bansos</p><div class="signature-space"></div><p><b>' . htmlspecialchars((string) $manager['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</b></p></div></article>';
             $sk->execute(['program' => (int) $application['program_id'], 'title' => 'Jadwal & Hasil Survey - ' . (string) $application['nomor_tiket'], 'manager' => $managerId, 'content' => $skContent]);
             $skId = (int) $pdo->lastInsertId();
             $ranking = (int) $pdo->query('SELECT COUNT(*) + 1 FROM sk_bansos_penerima sp JOIN sk_bansos sk ON sk.id = sp.sk_id WHERE sk.program_id = ' . (int) $application['program_id'])->fetchColumn();
@@ -855,7 +877,11 @@ final class CitizenRequestService
             $sequence = (int) $pdo->lastInsertId();
             $number = sprintf('470/%03d/SKBANSOS/%d', $sequence, $year);
             $token = bin2hex(random_bytes(16));
-            $content = (string) $sk['konten_html'] . '<div class="digital-signature"><p>Ditandatangani secara digital oleh Kepala Desa ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
+            $months = ['01'=>'Januari','02'=>'Februari','03'=>'Maret','04'=>'April','05'=>'Mei','06'=>'Juni','07'=>'Juli','08'=>'Agustus','09'=>'September','10'=>'Oktober','11'=>'November','12'=>'Desember'];
+            $month = $months[date('m')] ?? date('m');
+            $content = (string) $sk['konten_html'];
+            $content = preg_replace('/<p class="letter-number">\s*Nomor:\s*[^<]*<\/p>/u', '<p class="letter-number">Nomor: ' . htmlspecialchars($number, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p>', $content) ?? $content;
+            $content = str_replace('{{tanggal_surat}}', 'Sukamaju, ' . date('d') . ' ' . $month . ' ' . date('Y'), $content);
             $hash = hash('sha256', $content);
             $pdo->prepare("UPDATE sk_bansos SET nomor_sk = :number, status = 'disetujui', tanggal_sk = CURDATE(), hash_sha256 = :hash, konten_html = :content, updated_at = NOW() WHERE id = :id")->execute(['number' => $number, 'hash' => $hash, 'content' => $content, 'id' => $skId]);
             $signature = hash_hmac('sha256', $hash, $secret);

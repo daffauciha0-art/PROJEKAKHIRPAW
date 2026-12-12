@@ -452,9 +452,22 @@ button, a { -webkit-tap-highlight-color: transparent; }
     .letter-paper { width: auto; min-height: 0; }
     .letter-paper { color: #111; font-family: "Times New Roman", serif; font-size: 12pt; line-height: 1.6; }
     .letter-paper h1 { text-align: center; font-size: 16pt; }
+    .letter-paper .official-letter h1 { margin: 18px 0 4px; font-size: 14pt; }
+    .letter-paper .letter-kop { display: grid; grid-template-columns: 28mm 1fr; align-items: center; min-height: 24mm; text-align: center; }
+    .letter-paper .letter-kop img { width: 21mm; height: 21mm; object-fit: contain; }
+    .letter-paper .letter-kop p { margin: 0; line-height: 1.25; }
+    .letter-paper .letter-kop small { display: block; margin-top: 3px; }
+    .letter-paper .letter-rule { height: 4px; border-top: 2px solid #111; border-bottom: 1px solid #111; margin: 3mm 0 5mm; }
+    .letter-paper .letter-number { margin: 0 0 12px; text-align: center; }
+    .letter-paper .letter-opening { text-align: justify; }
+    .letter-paper .letter-identity { width: 100%; margin: 12px 0 16px 22mm; border-collapse: collapse; }
+    .letter-paper .letter-identity th { width: 42mm; font-weight: normal; text-align: left; }
+    .letter-paper .letter-identity td { vertical-align: top; }
+    .letter-paper .letter-identity td:nth-child(2) { width: 8mm; }
+    .letter-paper .letter-signature { width: 65mm; margin: 16mm 0 0 auto; text-align: center; }
+    .letter-paper .letter-signature p { margin: 0; }
+    .letter-paper .letter-signature .signature-space { height: 22mm; }
     .letter-paper .signature { width: 45%; margin: 48px 0 0 auto; text-align: center; }
-    .letter-paper .signature-space { height: 56px; }
-    @page { size: A4; margin: 25mm; }
 }
 
 /* Contemporary visual layer: depth, responsive feedback, and gentle motion. */
@@ -789,5 +802,19 @@ body {
 }
 
 .letter-paper h1 { margin: 0 0 28px; text-align: center; font-size: 16pt; }
+.letter-paper .official-letter h1 { margin: 18px 0 4px; font-size: 14pt; }
+.letter-paper .letter-kop { display: grid; grid-template-columns: 28mm 1fr; align-items: center; min-height: 24mm; text-align: center; }
+.letter-paper .letter-kop img { width: 21mm; height: 21mm; object-fit: contain; }
+.letter-paper .letter-kop p { margin: 0; line-height: 1.25; }
+.letter-paper .letter-kop small { display: block; margin-top: 3px; }
+.letter-paper .letter-rule { height: 4px; border-top: 2px solid #111; border-bottom: 1px solid #111; margin: 3mm 0 5mm; }
+.letter-paper .letter-number { margin: 0 0 12px; text-align: center; }
+.letter-paper .letter-opening { text-align: justify; }
+.letter-paper .letter-identity { width: 100%; margin: 12px 0 16px 22mm; border-collapse: collapse; }
+.letter-paper .letter-identity th { width: 42mm; font-weight: normal; text-align: left; }
+.letter-paper .letter-identity td { vertical-align: top; }
+.letter-paper .letter-identity td:nth-child(2) { width: 8mm; }
+.letter-paper .letter-signature { width: 65mm; margin: 16mm 0 0 auto; text-align: center; }
+.letter-paper .letter-signature p { margin: 0; }
+.letter-paper .letter-signature .signature-space { height: 22mm; }
 .letter-paper .signature { width: 45%; margin: 48px 0 0 auto; text-align: center; }
-.letter-paper .signature-space { height: 56px; }

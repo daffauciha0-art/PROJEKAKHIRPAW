@@ -242,16 +242,42 @@ function citizen_benefit_tracking(array $interface, int $userId): string
 function citizen_issued_documents(array $interface, int $userId): string
 {
     $requestId = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
+    $documentType = (string) \App\Core\Request::query('jenis', 'surat');
     if ($requestId > 0) {
-        try { $document = \App\Services\CitizenRequestService::citizenIssuedLetter($userId, $requestId); } catch (\Throwable) { $document = null; }
-        if (!$document) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Surat final tidak ditemukan atau belum ditandatangani.</b><a class="text-link" href="' . e(url('warga/surat/dokumen')) . '">Kembali ke daftar dokumen</a></div></section>';
-        return '<section class="data-panel interface-panel draft-preview"><div class="panel-heading"><div><span class="eyebrow">SURAT DIGITAL · TERVERIFIKASI</span><h3>' . e((string) $document['nomor_surat']) . '</h3><small>Kode pengajuan ' . e((string) $document['nomor_tiket']) . ' · ' . e((string) $document['ditandatangani_at']) . '</small></div><button class="button button--primary" type="button" data-print>Unduh / Cetak PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article><p class="form-note">Pilih “Simpan sebagai PDF” pada dialog cetak. Kode verifikasi: ' . e((string) $document['verify_token']) . '</p></section>';
+        if ($documentType === 'bansos') {
+            try { $document = \App\Services\CitizenRequestService::citizenIssuedBenefit($userId, $requestId); } catch (\Throwable) { $document = null; }
+        } else {
+            try { $document = \App\Services\CitizenRequestService::citizenIssuedLetter($userId, $requestId); } catch (\Throwable) { $document = null; }
+        }
+        if (!$document) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Dokumen final tidak ditemukan atau belum ditandatangani.</b><a class="text-link" href="' . e(url('warga/surat/dokumen')) . '">Kembali ke daftar dokumen</a></div></section>';
+        $eyebrow = $documentType === 'bansos' ? 'SK BANSOS · TERVERIFIKASI' : 'SURAT DIGITAL · TERVERIFIKASI';
+        return '<section class="data-panel interface-panel draft-preview"><div class="panel-heading"><div><span class="eyebrow">' . $eyebrow . '</span><h3>' . e((string) $document['nomor_surat']) . '</h3><small>Kode pengajuan ' . e((string) $document['nomor_tiket']) . ' · ' . e((string) $document['ditandatangani_at']) . '</small></div><button class="button button--primary" type="button" data-print>Unduh / Cetak PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article><p class="form-note">Pilih “Simpan sebagai PDF” pada dialog cetak. Kode verifikasi: ' . e((string) $document['verify_token']) . '</p></section>';
     }
-    try { $rows = \App\Services\CitizenRequestService::citizenIssuedLetters($userId); } catch (\Throwable) { $rows = []; }
-    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DOKUMEN DIGITAL</span><h3>Surat yang telah diterbitkan</h3></div><span class="record-count">' . count($rows) . ' surat</span></div>';
-    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada surat digital.</b><p>Surat muncul di sini setelah ditandatangani Kepala Desa.</p></div></section>';
+
+    $rows = [];
+    try {
+        foreach (\App\Services\CitizenRequestService::citizenIssuedLetters($userId) as $row) {
+            $row['jenis_dokumen'] = 'surat';
+            $rows[] = $row;
+        }
+        foreach (\App\Services\CitizenRequestService::citizenIssuedBenefits($userId) as $row) {
+            $row['jenis_dokumen'] = 'bansos';
+            $row['nomor_surat'] = $row['nomor_sk'];
+            $row['jenis_surat'] = 'SK Bansos · ' . $row['jenis_surat'];
+            $rows[] = $row;
+        }
+        usort($rows, static fn(array $a, array $b): int => strcmp((string) $b['ditandatangani_at'], (string) $a['ditandatangani_at']));
+    } catch (\Throwable) { $rows = []; }
+
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DOKUMEN DIGITAL</span><h3>Surat yang telah diterbitkan</h3></div><span class="record-count">' . count($rows) . ' dokumen</span></div>';
+    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada surat atau SK bansos digital.</b><p>Dokumen muncul di sini setelah ditandatangani Kepala Desa.</p></div></section>';
     $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Nomor surat</th><th>Kode pengajuan</th><th>Jenis surat</th><th>Ditandatangani</th><th></th></tr></thead><tbody>';
-    foreach ($rows as $row) $body .= '<tr><td>' . e((string) $row['nomor_surat']) . '</td><td>' . e((string) $row['nomor_tiket']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) $row['ditandatangani_at']) . '</td><td><a class="text-link" href="' . e(url('warga/surat/dokumen?id=' . (int) $row['id'])) . '">Buka surat</a></td></tr>';
+    foreach ($rows as $row) {
+        $detailUrl = $row['jenis_dokumen'] === 'bansos'
+            ? 'warga/surat/dokumen?jenis=bansos&id=' . (int) $row['id']
+            : 'warga/surat/dokumen?id=' . (int) $row['id'];
+        $body .= '<tr><td>' . e((string) $row['nomor_surat']) . '</td><td>' . e((string) $row['nomor_tiket']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) $row['ditandatangani_at']) . '</td><td><a class="text-link" href="' . e(url($detailUrl)) . '">Buka surat</a></td></tr>';
+    }
     return $body . '</tbody></table></div></section>';
 }
 
