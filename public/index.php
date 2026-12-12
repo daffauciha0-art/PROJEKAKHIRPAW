@@ -224,7 +224,10 @@ if ($path === '/verifikasi' && $method === 'GET') {
     $token = trim((string) Request::query('token', ''));
     $record = null;
     if ($token !== '') {
-        try { $record = App\Services\CitizenRequestService::verifyLetter($token); } catch (Throwable) { $record = null; }
+        try {
+            $record = App\Services\CitizenRequestService::verifyLetter($token);
+            if (!$record) $record = App\Services\CitizenRequestService::verifyBenefitSk($token);
+        } catch (Throwable) { $record = null; }
     }
     $content = '<section class="page-heading"><span class="eyebrow">LAYANAN PUBLIK</span><h1>Verifikasi surat digital</h1><p>Periksa keaslian dokumen yang diterbitkan Portal Desa Sukamaju.</p></section><section class="form-surface"><form class="search-form" method="get" action="' . e(url('verifikasi')) . '"><label class="field"><span>Token verifikasi</span><input name="token" value="' . e($token) . '" minlength="32" maxlength="32" placeholder="Masukkan token dari surat" required></label><button class="button button--primary" type="submit">Periksa dokumen</button></form>';
     if ($token === '') {
@@ -428,6 +431,8 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
                 } elseif (Request::input('aksi') === 'kirim') {
                     App\Services\CitizenRequestService::submitLetter($userId, $requestId);
                     Session::flash('success', 'Pengajuan surat berhasil dikirim ke petugas.');
+                    header('Location: ' . url('warga/pengajuan'));
+                    exit;
                 } else {
                     throw new RuntimeException('Aksi formulir tidak dikenali.');
                 }
@@ -450,7 +455,7 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
                 if (Request::input('aksi') === 'kirim') {
                     App\Services\CitizenRequestService::submitBenefitApplication($userId, $applicationId);
                     Session::flash('success', 'Pendaftaran bantuan berhasil dikirim.');
-                    header('Location: ' . url('warga/bansos/daftar'));
+                    header('Location: ' . url('warga/pengajuan'));
                     exit;
                 }
                 $applicationId = App\Services\CitizenRequestService::createBenefitDraft($userId, $_POST);
@@ -525,6 +530,30 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
         }
         exit;
     }
+    if ($method === 'POST' && $interface['id'] === 'A4.3') {
+        $applicationId = filter_var(Request::input('pendaftaran_id', 0), FILTER_VALIDATE_INT) ?: 0;
+        try {
+            $skId = App\Services\CitizenRequestService::processBenefitUnified((int) ($user['id'] ?? 0), $applicationId, $_POST);
+            Session::flash('success', $skId > 0 ? 'Verifikasi, survey, scoring, dan tanda tangan pengelola selesai. Dokumen diteruskan ke Kepala Desa.' : 'Keputusan verifikasi bansos berhasil disimpan.');
+            header('Location: ' . url('pengelola/pendaftar/verifikasi?id=' . $applicationId));
+        } catch (Throwable $exception) {
+            Session::flash('error', $exception instanceof RuntimeException ? $exception->getMessage() : 'Keputusan verifikasi belum dapat diproses.');
+            header('Location: ' . url('pengelola/pendaftar/verifikasi?id=' . $applicationId));
+        }
+        exit;
+    }
+    if ($method === 'POST' && $interface['id'] === 'A5.5') {
+        $skId = filter_var(Request::input('sk_id', 0), FILTER_VALIDATE_INT) ?: 0;
+        try {
+            $token = App\Services\CitizenRequestService::signBenefitSk((int) ($user['id'] ?? 0), $skId, (string) Request::input('passphrase', ''), Request::ip(), Request::userAgent());
+            Session::flash('success', 'Dokumen jadwal dan hasil survey berhasil disetujui serta ditandatangani.');
+            header('Location: ' . url('verifikasi?token=' . $token));
+        } catch (Throwable $exception) {
+            Session::flash('error', $exception instanceof RuntimeException ? $exception->getMessage() : 'Approval belum dapat diproses.');
+            header('Location: ' . url('kades/bansos/detail?id=' . $skId));
+        }
+        exit;
+    }
     render_page((string) $interface['title'], render_interface_screen($interface, $interfaceCatalog, $user), $user ? 'app' : 'public');
     exit;
 }
@@ -581,7 +610,7 @@ if (preg_match('#^/admin/penduduk/\d+/ubah$#', $path) === 1) {
     }
 }
 
-if (preg_match('#^/admin/penduduk/(\d+)/ubah$#', $path, $editPostMatch) === 1 && $method === 'POST') {
+if (preg_match('#^/admin/penduduk/\d+/ubah$#', $path, $editPostMatch) === 1 && $method === 'POST') {
     $user = current_user();
     if (!$user) {
         Session::flash('error', 'Silakan masuk untuk melanjutkan.');
@@ -723,7 +752,7 @@ if (in_array($path, ['/dashboard', '/operator', '/pengelola', '/kades', '/admin'
     if ($greeting) {
         $mainContent .= '<div class="alert alert--success" role="status">' . e($greeting) . '</div>';
     }
-    $mainContent .= '<div class="welcome-line"><div><h2>Selamat pagi, ' . e(explode(' ', (string) ($user['nama'] ?? 'Warga'))[0]) . '.</h2><p>Berikut ringkasan layanan Anda hari ini.</p></div><span class="date-pill">◷ &nbsp; Jumat, 23 Oktober 2026</span></div><div class="metric-grid"><article class="metric-card metric-card--navy"><div class="metric-card__head"><span>Pengajuan diproses</span><span class="metric-icon">◷</span></div><strong>' . ($module === 'warga' ? '02' : '18') . '</strong><small><span class="metric-trend">↗ 12%</span> dari bulan lalu</small><div class="metric-line"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article><article class="metric-card"><div class="metric-card__head"><span>Menunggu tindakan</span><span class="metric-icon metric-icon--amber">!</span></div><strong>' . ($module === 'warga' ? '01' : '08') . '</strong><small>Perlu ditinjau hari ini</small><div class="metric-footnote">Periksa agar proses tetap lancar</div></article><article class="metric-card"><div class="metric-card__head"><span>Selesai bulan ini</span><span class="metric-icon metric-icon--green">✓</span></div><strong>' . ($module === 'warga' ? '04' : '126') . '</strong><small><span class="metric-trend">↗ 8%</span> dibanding bulan lalu</small><div class="metric-footnote">Pelayanan terus bergerak</div></article><article class="metric-card metric-card--accent"><div class="metric-card__head"><span>Program aktif</span><span class="metric-icon">⌂</span></div><strong>03</strong><small>Program bansos dibuka</small><a href="#" class="metric-link" data-menu="Program bansos">Lihat program <span>→</span></a></article></div><div class="dashboard-grid"><section class="data-panel"><div class="panel-heading"><div><span class="eyebrow">AKTIVITAS TERBARU</span><h3>Pengajuan terkini</h3></div><a href="#" data-menu="Pengajuan saya" class="text-link">Lihat semua <span>→</span></a></div><div class="table-scroll"><table class="data-table"><thead><tr><th>No. tiket</th><th>Layanan</th><th>Tanggal</th><th>Status</th><th></th></tr></thead><tbody><tr><td><b>SRT-202610-00042</b></td><td>Surat Keterangan Domisili</td><td>22 Okt 2026</td><td><span class="status status--warning">Menunggu verifikasi</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>BNS-202610-00018</b></td><td>Bantuan Sembako</td><td>18 Okt 2026</td><td><span class="status status--info">Survey dijadwalkan</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>SRT-202609-00031</b></td><td>Surat Keterangan Usaha</td><td>04 Okt 2026</td><td><span class="status status--success">Selesai</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr></tbody></table></div><div class="panel-foot"><span>Menampilkan 3 aktivitas terbaru</span><a href="#" data-menu="Pengajuan saya">Buka riwayat →</a></div></section><aside class="side-stack"><section class="announcement"><span class="announcement__icon">⌂</span><span class="eyebrow">INFO PROGRAM</span><h3>Bantuan Sembako<br>Periode 2026</h3><p>Pendaftaran dibuka hingga 30 Oktober 2026. Pastikan data keluarga Anda sudah sesuai.</p><a href="#" data-menu="Program bansos">Lihat persyaratan <span>→</span></a><div class="announcement__number">01</div></section><section class="help-panel"><div class="help-icon">?</div><div><b>Butuh bantuan?</b><p>Tim layanan kami siap membantu.</p><a href="' . e(url('bantuan')) . '">Buka pusat bantuan →</a></div></section></aside></div>';
+    $mainContent .= '<div class="welcome-line"><div><h2>Selamat pagi, ' . e(explode(' ', (string) ($user['nama'] ?? 'Warga'))[0]) . '.</h2><p>Berikut ringkasan layanan Anda hari ini.</p></div><span class="date-pill">◷ &nbsp; Jumat, 23 Oktober 2026</span></div><div class="metric-grid"><article class="metric-card metric-card--navy"><div class="metric-card__head"><span>Pengajuan diproses</span><span class="metric-icon">◷</span></div><strong>' . ($module === 'warga' ? '02' : '18') . '</strong><small><span class="metric-trend">↗ 12%</span> dari bulan lalu</small><div class="metric-line"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article><article class="metric-card"><div class="metric-card__head"><span>Menunggu tindakan</span><span class="metric-icon metric-icon--amber">!</span></div><strong>' . ($module === 'warga' ? '01' : '08') . '</strong><small>Perlu ditinjau hari ini</small><div class="metric-footnote">Periksa agar proses tetap lancar</div></article><article class="metric-card"><div class="metric-card__head"><span>Selesai bulan ini</span><span class="metric-icon metric-icon--green">✓</span></div><strong>' . ($module === 'warga' ? '04' : '126') . '</strong><small><span class="metric-trend">↗ 8%</span> dibanding bulan lalu</small><div class="metric-footnote">Pelayanan terus bergerak</div></article><article class="metric-card metric-card--accent"><div class="metric-card__head"><span>Program aktif</span><span class="metric-icon">⌂</span></div><strong>03</strong><small>Program bansos dibuka</small><a href="#" class="metric-link" data-menu="Program bansos">Lihat program <span>→</span></a></article></div><div class="dashboard-grid"><section class="data-panel"><div class="panel-heading"><div><span class="eyebrow">AKTIVITAS TERBARU</span><h3>Pengajuan terkini</h3></div><a href="#" data-menu="Pengajuan saya" class="text-link">Lihat semua <span>→</span></a></div><div class="table-scroll"><table class="data-table"><thead><tr><th>No. tiket</th><th>Layanan</th><th>Tanggal</th><th>Status</th><th></th></tr></thead><tbody><tr><td><b>SRT-202610-00042</b></td><td>Surat Keterangan Domisili</td><td>22 Okt 2026</td><td><span class="status status--warning">Menunggu verifikasi</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>BNS-202610-00018</b></td><td>Bantuan Sembako</td><td>18 Okt 2026</td><td><span class="status status--info">Survey dijadwalkan</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr><tr><td><b>SRT-202609-00031</b></td><td>Surat Keterangan Usaha</td><td>04 Okt 2026</td><td><span class="status status--success">Selesai</span></td><td><a href="#" aria-label="Lihat pengajuan">↗</a></td></tr></tbody></table></div><div class="panel-foot"><span>Menampilkan 3 aktivitas terbaru</span><a href="#" data-menu="Pengajuan saya">Buka riwayat →</a></div></section><aside class="side-stack"><section class="announcement"><span class="announcement__icon">⌂</span><span class="eyebrow">INFO PROGRAM</span><h3>Bantuan Sembako<br>Periode 2026</h3><p>Pendaftaran dibuka hingga 30 Oktober 2026. Pastikan data keluarga Anda sudah sesuai.</p><a href="#" data-menu="Program bansos">Lihat persyaratan <span>→</span></a><div class="announcement__number">01</div></section><section class="help-panel"><div class="help-icon">?</div><div><b>Butuh bantuan?</b><p>Tim layanan kami siap membantu.</p><a href="' . e(url('bantuan')) . '">Buka pusat bantuan →</a></div></section></aside></div>';
     $content = '<div class="workspace"><aside class="workspace-sidebar"><a class="brand brand--sidebar" href="' . e(url()) . '"><span class="brand__seal">S</span><span><b>SUKAMAJU</b><small>PORTAL DIGITAL</small></span></a><div class="sidebar-caption">MENU UTAMA</div><nav class="workspace-nav">' . $menuHtml . '</nav><div class="sidebar-bottom"><div class="support-card"><span>?</span><b>Perlu bantuan?</b><small>Hubungi layanan warga</small><a href="' . e(url('bantuan')) . '">Pusat bantuan →</a></div><form method="post" action="' . e(url('logout')) . '">' . csrf_field() . '<button class="logout-button" type="submit"><span>↪</span> Keluar dari akun</button></form><div class="sidebar-version">Portal Desa Sukamaju <span>v1.0</span></div></div></aside><main class="workspace-main"><header class="mobile-topbar"><button type="button" class="menu-toggle" aria-expanded="false" aria-label="Buka menu">☰</button><span class="brand__seal">S</span><b>SUKAMAJU</b></header><div class="workspace-content">' . $mainContent . '</div></main></div><div class="toast-region" aria-live="polite"></div>';
     render_page('Ruang Kerja', $content, 'app');
     exit;

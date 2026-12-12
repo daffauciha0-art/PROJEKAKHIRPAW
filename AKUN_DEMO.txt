@@ -16,4 +16,5 @@ Warga        warga1@desa.test
 Catatan:
 - Akun dibuat oleh `php bin/seed.php`.
 - Untuk lingkungan lokal/demo saja. Jangan gunakan kredensial ini di produksi.
-- Passphrase tanda tangan Kepala Desa tidak dicantumkan karena bukan kredensial login.
+- Passphrase tanda tangan Pengelola Bansos: `Pengelola@TTD2026`.
+- Passphrase tanda tangan Kepala Desa: `Kades@TTD2026`.

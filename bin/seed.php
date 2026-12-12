@@ -62,11 +62,11 @@ try {
         $updateHead->execute(['person' => $kadesPersonId, 'kk' => $kadesKkId]);
 
         $findRole = $pdo->prepare('SELECT id FROM roles WHERE kode = :kode');
-        $insertUser = $pdo->prepare('INSERT INTO users (role_id, penduduk_id, nik, email, nama, password_hash, status, email_verified_at, ttd_passphrase_hash) VALUES (:role_id, :person_id, :nik, :email, :nama, :password_hash, :status, NOW(), :ttd_hash) ON DUPLICATE KEY UPDATE nama = VALUES(nama), password_hash = VALUES(password_hash), status = VALUES(status), email_verified_at = VALUES(email_verified_at)');
+        $insertUser = $pdo->prepare('INSERT INTO users (role_id, penduduk_id, nik, email, nama, password_hash, status, email_verified_at, ttd_passphrase_hash) VALUES (:role_id, :person_id, :nik, :email, :nama, :password_hash, :status, NOW(), :ttd_hash) ON DUPLICATE KEY UPDATE nama = VALUES(nama), password_hash = VALUES(password_hash), status = VALUES(status), email_verified_at = VALUES(email_verified_at), ttd_passphrase_hash = VALUES(ttd_passphrase_hash)');
         $demoUsers = [
             ['super_admin', null, null, 'admin@desa.test', 'Admin Desa', null],
             ['operator_surat', null, null, 'operator@desa.test', 'Operator Surat', null],
-            ['pengelola_bansos', null, null, 'pengelola@desa.test', 'Pengelola Bansos', null],
+            ['pengelola_bansos', null, null, 'pengelola@desa.test', 'Pengelola Bansos', 'Pengelola@TTD2026'],
             ['kepala_desa', $kadesPersonId, '3500000000000002', 'kades@desa.test', 'Sutrisno Wibawa', 'Kades@TTD2026'],
             ['warga', $personId, '3500000000000001', 'warga1@desa.test', 'Budi Santoso', null],
         ];
@@ -154,7 +154,7 @@ try {
         $pdo->rollBack();
         throw $exception;
     }
-    echo "Role, pengaturan, master fiktif, dan akun demo berhasil di-seed. Password demo: Demo@12345. Passphrase TTD kades: Kades@TTD2026.\n";
+    echo "Role, pengaturan, master fiktif, dan akun demo berhasil di-seed. Password demo: Demo@12345. Passphrase TTD pengelola: Pengelola@TTD2026. Passphrase TTD kades: Kades@TTD2026.\n";
 } catch (Throwable $exception) {
     fwrite(STDERR, 'Seeder gagal: ' . $exception->getMessage() . "\n");
     exit(1);

@@ -67,6 +67,7 @@ function interface_view_page(array $interface, array $catalog, ?array $user, str
     $profile = interface_role_profile($role);
     $nav = '';
     foreach ($catalog as $item) {
+        if (in_array($item['id'] ?? '', ['A2.8', 'A2.9', 'A4.4', 'A4.5'], true)) continue;
         if (($item['module'] ?? '') === $module && ($item['role'] ?? null) !== null && ($item['role'] ?? null) !== 'any') {
             $nav .= '<a class="workspace-nav__item' . (($item['id'] ?? '') === $id ? ' is-active' : '') . '" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="nav-glyph">' . e(substr((string) $item['id'], -1)) . '</span><span>' . e((string) $item['title']) . '</span></a>';
         }

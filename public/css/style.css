@@ -180,6 +180,7 @@ button, a { -webkit-tap-highlight-color: transparent; }
 .alert { margin: 15px 0; padding: 11px 13px; border-left: 3px solid var(--success); background: #eef5ec; color: #315b40; font-size: 12px; }
 .alert--error { border-color: var(--danger); background: #fbefed; color: #813e35; }
 .alert--success { border-color: var(--success); }
+.alert--warning { border-color: #b9852f; background: #fff7e6; color: #6d4b14; }
 .faq-list { max-width: 780px; margin: 0 0 90px; border-top: 1px solid var(--line); }
 .faq-list details { padding: 17px 4px; border-bottom: 1px solid var(--line); }
 .faq-list summary { cursor: pointer; font-size: 14px; font-weight: 750; }

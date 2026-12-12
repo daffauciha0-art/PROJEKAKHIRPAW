@@ -1,6 +1,6 @@
 <?php
 // Anggota 2 mengerjakan interface A2.1 sampai A2.10.
-// Renderer ini menyusun katalog surat/bansos, formulir, histori, tracking, dan dokumen warga.
+// Renderer ini menyusun katalog surat/bansos, formulir, histori, progres, dan dokumen warga.
 declare(strict_types=1);
 
 return static function (array $interface, array $catalog, ?array $user): string {
@@ -23,7 +23,7 @@ return static function (array $interface, array $catalog, ?array $user): string 
         'A2.6' => interface_view_benefit_form($interface, $userId, $loadRows),
         'A2.7' => citizen_letter_history($interface, $userId, $query),
         'A2.8' => citizen_letter_tracking($interface, $userId),
-        'A2.9' => interface_view_detail($interface, 'Pilih pendaftaran bantuan untuk melihat status verifikasi, survey, dan penilaian.'),
+        'A2.9' => citizen_benefit_tracking($interface, $userId),
         'A2.10' => citizen_issued_documents($interface, $userId),
         default => throw new RuntimeException('Interface bukan milik Anggota 2.'),
     };
@@ -115,12 +115,19 @@ function citizen_letter_history(array $interface, int $userId, string $query): s
     $period = (string) \App\Core\Request::query('periode', 'semua');
     $status = (string) \App\Core\Request::query('status', '');
     try { $rows = \App\Services\CitizenRequestService::citizenLetterRows($userId, $query, $period, $status); } catch (\Throwable) { $rows = []; }
-    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">HISTORI LAYANAN</span><h3>Pengajuan surat Anda</h3></div><span class="record-count">' . count($rows) . ' pengajuan</span></div><form class="table-toolbar" method="get" action="' . e(url('warga/pengajuan')) . '"><label class="field"><span class="sr-only">Cari pengajuan</span><input name="q" value="' . e($query) . '" placeholder="Cari kode atau jenis surat"></label><label class="field"><span class="sr-only">Periode</span><select name="periode"><option value="semua"' . ($period === 'semua' ? ' selected' : '') . '>Semua waktu</option><option value="minggu"' . ($period === 'minggu' ? ' selected' : '') . '>7 hari terakhir</option><option value="bulan"' . ($period === 'bulan' ? ' selected' : '') . '>1 bulan terakhir</option></select></label><label class="field"><span class="sr-only">Status</span><select name="status"><option value="">Semua status</option>';
-    foreach (['draft','diajukan','verifikasi','perlu_revisi','ditolak','draft_surat','menunggu_ttd','ditandatangani','selesai'] as $option) $body .= '<option value="' . e($option) . '"' . ($status === $option ? ' selected' : '') . '>' . e(ucfirst(str_replace('_', ' ', $option))) . '</option>';
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">HISTORI LAYANAN</span><h3>Histori Pengajuan Saya</h3></div><span class="record-count">' . count($rows) . ' pengajuan</span></div><p class="form-note">Alur surat dan bansos tersedia pada detail setiap pengajuan.</p><form class="table-toolbar" method="get" action="' . e(url('warga/pengajuan')) . '"><label class="field"><span class="sr-only">Cari pengajuan</span><input name="q" value="' . e($query) . '" placeholder="Cari kode atau jenis layanan"></label><label class="field"><span class="sr-only">Periode</span><select name="periode"><option value="semua"' . ($period === 'semua' ? ' selected' : '') . '>Semua waktu</option><option value="minggu"' . ($period === 'minggu' ? ' selected' : '') . '>7 hari terakhir</option><option value="bulan"' . ($period === 'bulan' ? ' selected' : '') . '>1 bulan terakhir</option></select></label><label class="field"><span class="sr-only">Status</span><select name="status"><option value="">Semua status</option>';
+    foreach (['draft','diajukan','verifikasi','verifikasi_berkas','perlu_revisi','ditolak','draft_surat','menunggu_ttd','ditandatangani','selesai','survey','penilaian','menunggu_penetapan','layak_ditetapkan','tidak_layak','ditetapkan','disalurkan','dibatalkan'] as $option) $body .= '<option value="' . e($option) . '"' . ($status === $option ? ' selected' : '') . '>' . e(ucfirst(str_replace('_', ' ', $option))) . '</option>';
     $body .= '</select></label><button class="button button--secondary" type="submit">Terapkan</button></form>';
-    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada pengajuan pada filter ini.</b><p>Ubah periode atau status, atau buat pengajuan surat baru.</p></div></section>';
-    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Kode surat</th><th>Jenis surat</th><th>Tanggal dibuat</th><th>Status</th><th>Progres</th></tr></thead><tbody>';
-    foreach ($rows as $row) $body .= '<tr><td>' . e((string) $row['nomor_tiket']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) $row['created_at']) . '</td><td>' . e(ucfirst(str_replace('_', ' ', (string) $row['status']))) . '</td><td><a class="text-link" href="' . e(url('warga/surat/tracking?id=' . (int) $row['id'])) . '">Lihat alur</a></td></tr>';
+    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada pengajuan pada filter ini.</b><p>Ubah periode atau status, atau buat pengajuan layanan baru.</p></div></section>';
+    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Kode pengajuan</th><th>Layanan</th><th>Tanggal dibuat</th><th>Status</th><th>Alur / tindakan</th></tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $isBenefit = ($row['jenis_layanan'] ?? '') === 'bansos';
+        $trackingUrl = $isBenefit ? 'warga/bansos/tracking?id=' : 'warga/surat/tracking?id=';
+        $fixUrl = $isBenefit ? 'warga/bansos/daftar?id=' : 'warga/pengajuan/berkas?id=';
+        $body .= '<tr><td>' . e((string) $row['nomor_tiket']) . '</td><td><span class="status status--info">' . e(strtoupper((string) $row['jenis_layanan'])) . '</span><br>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) $row['created_at']) . '</td><td>' . e(ucfirst(str_replace('_', ' ', (string) $row['status']))) . '</td><td><a class="text-link" href="' . e(url($trackingUrl . (int) $row['id'])) . '">Lihat alur</a>';
+        if (in_array($row['status'], ['draft', 'perlu_revisi'], true)) $body .= '<br><a class="text-link" href="' . e(url($fixUrl . (int) $row['id'])) . '">' . ($row['status'] === 'perlu_revisi' ? 'Perbaiki / lengkapi berkas' : 'Lengkapi berkas') . '</a>';
+        $body .= '</td></tr>';
+    }
     return $body . '</tbody></table></div></section>';
 }
 
@@ -152,9 +159,84 @@ function citizen_letter_tracking(array $interface, int $userId): string
     }
     $body .= '</ol>';
     if (!empty($request['catatan_petugas'])) $body .= '<div class="alert alert--' . ($status === 'ditolak' ? 'error' : 'success') . '" role="status"><b>Catatan operator</b><br>' . e((string) $request['catatan_petugas']) . '</div>';
-    $body .= '<div class="panel-heading"><div><span class="eyebrow">RIWAYAT AKTIVITAS</span><h3>Pembaruan status</h3></div></div><ul class="requirement-list">';
-    foreach ($request['riwayat'] as $history) $body .= '<li><b>' . e(ucfirst(str_replace('_', ' ', (string) $history['ke_status']))) . '</b> · ' . e((string) $history['created_at']) . (!empty($history['catatan']) ? '<br>' . e((string) $history['catatan']) : '') . '</li>';
-    return $body . '</ul><a class="text-link" href="' . e(url('warga/pengajuan')) . '">Kembali ke histori</a></section>';
+    if ($request['persyaratan'] !== []) {
+        $body .= '<div class="panel-heading"><div><span class="eyebrow">BERKAS PERSYARATAN</span><h3>Status kelengkapan</h3></div></div><ul class="requirement-list">';
+        foreach ($request['persyaratan'] as $requirement) {
+            $uploaded = (int) $requirement['jumlah_berkas'] > 0;
+            $body .= '<li><b>' . e((string) $requirement['nama']) . '</b> · ' . e($uploaded ? 'sudah diunggah' : 'belum diunggah') . (!empty($requirement['wajib']) ? ' · wajib' : ' · opsional') . (!empty($requirement['berkas_terakhir']) ? '<br>' . e((string) $requirement['berkas_terakhir']) : '') . '</li>';
+        }
+        $body .= '</ul>';
+    }
+    if (!empty($request['survey'])) {
+        $survey = $request['survey'];
+        $body .= '<div class="panel-heading"><div><span class="eyebrow">JADWAL SURVEY</span><h3>Informasi kunjungan lapangan</h3></div></div><div class="table-scroll"><table class="data-table"><tbody><tr><th>Jadwal</th><td>' . e((string) $survey['jadwal_at']) . '</td></tr><tr><th>Kondisi rumah</th><td>' . e(ucfirst(str_replace('_', ' ', (string) ($survey['kondisi_rumah'] ?? '')))) . '</td></tr><tr><th>Hasil survey</th><td>' . e((string) ($survey['hasil_ringkasan'] ?? '')) . '</td></tr><tr><th>Rekomendasi</th><td>' . e(ucfirst(str_replace('_', ' ', (string) ($survey['rekomendasi'] ?? '')))) . '</td></tr></tbody></table></div>';
+    }
+    if (!empty($request['penilaian'])) {
+        $assessment = $request['penilaian'];
+        $body .= '<div class="alert alert--success" role="status"><b>Hasil penilaian: ' . e(ucfirst(str_replace('_', ' ', (string) $assessment['hasil']))) . '</b><br>Skor akhir: ' . e(number_format((float) $assessment['total_skor'], 2, ',', '.')) . '</div>';
+    }
+    if (!empty($request['dokumen'])) {
+        $document = $request['dokumen'];
+        $body .= '<section class="draft-preview"><div class="panel-heading"><div><span class="eyebrow">DOKUMEN BANSOS TERTANDATANGAN</span><h3>' . e((string) ($document['nomor_sk'] ?? 'Menunggu nomor surat')) . '</h3></div><button class="button button--primary" type="button" data-print>Unduh / Cetak PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article></section>';
+    }
+    return $body . '<br><a class="text-link" href="' . e(url('warga/pengajuan')) . '">Kembali ke histori</a></section>';
+}
+
+function citizen_benefit_tracking(array $interface, int $userId): string
+{
+    $applicationId = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
+    try { $application = $applicationId > 0 ? \App\Services\CitizenRequestService::citizenBenefitTracking($userId, $applicationId) : null; } catch (\Throwable) { $application = null; }
+    if (!$application) return '<section class="data-panel interface-panel"><div class="empty-state"><b>Pendaftaran bansos tidak ditemukan pada akun Anda.</b><a class="text-link" href="' . e(url('warga/pengajuan')) . '">Kembali ke histori</a></div></section>';
+    $stages = [
+        'draft' => ['Lengkapi formulir dan berkas', 'Lengkapi data dan persyaratan pada pendaftaran ini.'],
+        'diajukan' => ['Menunggu pemeriksaan', 'Pendaftaran dikirim dan menunggu pemeriksaan pengelola bansos.'],
+        'verifikasi_berkas' => ['Verifikasi berkas', 'Pengelola sedang memeriksa dokumen persyaratan.'],
+        'perlu_revisi' => ['Perbaiki berkas', 'Perbaiki dokumen sesuai catatan pengelola, lalu kirim ulang untuk ditinjau.'],
+        'survey' => ['Survey lapangan', 'Pengelola melakukan atau menjadwalkan pemeriksaan lapangan.'],
+        'penilaian' => ['Penilaian', 'Data sedang dinilai berdasarkan kriteria program.'],
+        'menunggu_penetapan' => ['Menunggu penetapan', 'Hasil penilaian menunggu keputusan.'],
+        'layak_ditetapkan' => ['Layak ditetapkan', 'Pendaftaran memenuhi kriteria dan menunggu penetapan final.'],
+        'ditetapkan' => ['Ditetapkan', 'Penerima bantuan sudah ditetapkan.'],
+        'disalurkan' => ['Bantuan disalurkan', 'Penyaluran bantuan telah dicatat.'],
+        'selesai' => ['Proses selesai', 'Siklus bantuan telah selesai.'],
+        'ditolak' => ['Pendaftaran ditolak', 'Periksa catatan pengelola untuk alasan keputusan.'],
+        'tidak_layak' => ['Tidak memenuhi kriteria', 'Periksa hasil dan catatan pengelola.'],
+        'dibatalkan' => ['Pendaftaran dibatalkan', 'Pendaftaran ini tidak lagi diproses.'],
+    ];
+    $status = (string) $application['status'];
+    $active = array_search($status, array_keys($stages), true);
+    if ($active === false) $active = 0;
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">PROGRES PENDAFTARAN BANSOS</span><h3>' . e((string) $application['nomor_tiket']) . '</h3></div><span class="record-count">' . e(ucfirst(str_replace('_', ' ', $status))) . '</span></div><p><b>' . e((string) $application['program']) . '</b></p><ol class="progress-list">';
+    $index = 0;
+    foreach ($stages as $stageStatus => [$title, $description]) {
+        $state = $stageStatus === $status ? 'is-current' : ($index < $active ? 'is-complete' : '');
+        $body .= '<li class="progress-list__item ' . $state . '"><span class="progress-list__marker">' . ($index + 1) . '</span><div><b>' . e($title) . '</b><p>' . e($description) . '</p></div></li>';
+        $index++;
+    }
+    $body .= '</ol>';
+    if (!empty($application['catatan_petugas'])) $body .= '<div class="alert alert--' . (in_array($status, ['ditolak', 'tidak_layak'], true) ? 'error' : 'success') . '" role="status"><b>Catatan pengelola</b><br>' . e((string) $application['catatan_petugas']) . '</div>';
+    if ($application['persyaratan'] !== []) {
+        $body .= '<div class="panel-heading"><div><span class="eyebrow">BERKAS PERSYARATAN</span><h3>Status kelengkapan</h3></div></div><ul class="requirement-list">';
+        foreach ($application['persyaratan'] as $requirement) {
+            $uploaded = (int) $requirement['jumlah_berkas'] > 0;
+            $body .= '<li><b>' . e((string) $requirement['nama']) . '</b> · ' . e($uploaded ? 'sudah diunggah' : 'belum diunggah') . (!empty($requirement['wajib']) ? ' · wajib' : ' · opsional') . (!empty($requirement['berkas_terakhir']) ? '<br>' . e((string) $requirement['berkas_terakhir']) : '') . '</li>';
+        }
+        $body .= '</ul>';
+    }
+    if (!empty($application['survey'])) {
+        $survey = $application['survey'];
+        $body .= '<div class="panel-heading"><div><span class="eyebrow">JADWAL SURVEY</span><h3>Informasi kunjungan lapangan</h3></div></div><div class="table-scroll"><table class="data-table"><tbody><tr><th>Jadwal</th><td>' . e((string) $survey['jadwal_at']) . '</td></tr><tr><th>Kondisi rumah</th><td>' . e(ucfirst(str_replace('_', ' ', (string) ($survey['kondisi_rumah'] ?? '')))) . '</td></tr><tr><th>Hasil survey</th><td>' . e((string) ($survey['hasil_ringkasan'] ?? '')) . '</td></tr><tr><th>Rekomendasi</th><td>' . e(ucfirst(str_replace('_', ' ', (string) ($survey['rekomendasi'] ?? '')))) . '</td></tr></tbody></table></div>';
+    }
+    if (!empty($application['penilaian'])) {
+        $assessment = $application['penilaian'];
+        $body .= '<div class="alert alert--success" role="status"><b>Hasil penilaian: ' . e(ucfirst(str_replace('_', ' ', (string) $assessment['hasil']))) . '</b><br>Skor akhir: ' . e(number_format((float) $assessment['total_skor'], 2, ',', '.')) . '</div>';
+    }
+    if (!empty($application['dokumen'])) {
+        $document = $application['dokumen'];
+        $body .= '<section class="draft-preview"><div class="panel-heading"><div><span class="eyebrow">DOKUMEN BANSOS TERTANDATANGAN</span><h3>' . e((string) ($document['nomor_sk'] ?? 'Menunggu nomor surat')) . '</h3></div><button class="button button--primary" type="button" data-print>Unduh / Cetak PDF</button></div><article class="letter-paper">' . (string) $document['konten_html'] . '</article></section>';
+    }
+    if ($status === 'perlu_revisi' || $status === 'draft') $body .= '<a class="button button--primary" href="' . e(url('warga/bansos/daftar?id=' . (int) $application['id'])) . '">' . ($status === 'perlu_revisi' ? 'Perbaiki / lengkapi berkas' : 'Lengkapi berkas') . '</a>';
+    return $body . '<br><a class="text-link" href="' . e(url('warga/pengajuan')) . '">Kembali ke histori</a></section>';
 }
 
 function citizen_issued_documents(array $interface, int $userId): string
@@ -202,18 +284,32 @@ function interface_view_letter_upload(array $interface, int $userId, callable $l
         return $body . '</section>';
     }
     $requirements = $loadRows(static fn (): array => \App\Services\CitizenRequestService::letterRequirements($userId, $requestId));
-    $body .= '<p class="form-note">Unggah setiap persyaratan yang diwajibkan. Berkas diterima dalam format PDF, JPG, atau PNG sesuai batas ukuran yang ditentukan.</p>';
+    $letter = $loadRows(static fn (): ?array => \App\Services\CitizenRequestService::citizenLetterTracking($userId, $requestId));
+    if (($letter['status'] ?? '') === 'perlu_revisi') {
+        $body .= '<div class="alert alert--warning" role="status"><b>Perlu perbaikan</b><br>' . e((string) ($letter['catatan_petugas'] ?? 'Perbarui berkas sesuai catatan operator.')) . '</div>';
+    }
+    $body .= '<p class="form-note">Perbaiki atau lengkapi berkas pada pengajuan yang sama. Setelah dikirim ulang, pengajuan langsung kembali ke antrean operator. Format berkas PDF, JPG, atau PNG.</p>';
+    if ($letter && $letter['persyaratan'] !== []) {
+        $body .= '<ul class="requirement-list">';
+        foreach ($letter['persyaratan'] as $requirement) {
+            $uploaded = (int) $requirement['jumlah_berkas'] > 0;
+            $body .= '<li><b>' . e((string) $requirement['nama']) . '</b> · ' . e($uploaded ? 'sudah diunggah' : 'belum diunggah') . (!empty($requirement['wajib']) ? ' · wajib' : ' · opsional') . (!empty($requirement['berkas_terakhir']) ? '<br>' . e((string) $requirement['berkas_terakhir']) : '') . '</li>';
+        }
+        $body .= '</ul>';
+    }
     if ($requirements !== []) {
         $body .= '<form class="interface-form" method="post" enctype="multipart/form-data" action="' . e(url('warga/pengajuan/berkas')) . '">' . csrf_field() . '<input type="hidden" name="pengajuan_id" value="' . e((string) $requestId) . '"><input type="hidden" name="aksi" value="unggah"><label class="field"><span>Persyaratan</span><select name="persyaratan_id" required><option value="">Pilih persyaratan</option>';
         foreach ($requirements as $requirement) {
-            $label = (string) $requirement['nama'] . (!empty($requirement['wajib']) ? ' (wajib)' : ' (opsional)');
+            $uploaded = (int) ($requirement['jumlah_berkas'] ?? 0) > 0;
+            $label = (string) $requirement['nama'] . (!empty($requirement['wajib']) ? ' (wajib)' : ' (opsional)') . ($uploaded ? ' · sudah diunggah, unggah ulang untuk memperbaiki' : ' · belum diunggah');
             $body .= '<option value="' . e((string) $requirement['id']) . '">' . e($label) . '</option>';
         }
         $body .= '</select></label><label class="field"><span>Berkas persyaratan</span><input type="file" name="berkas" accept=".pdf,.jpg,.jpeg,.png" required></label><button class="button button--primary" type="submit">Unggah berkas</button></form>';
     } else {
         $body .= '<p class="form-note">Tidak ada persyaratan berkas khusus untuk draft ini.</p>';
     }
-    $body .= '<form class="interface-form" method="post" action="' . e(url('warga/pengajuan/berkas')) . '">' . csrf_field() . '<input type="hidden" name="pengajuan_id" value="' . e((string) $requestId) . '"><input type="hidden" name="aksi" value="kirim"><button class="button button--primary" type="submit">Kirim pengajuan</button></form>';
+    $submitLabel = ($letter['status'] ?? '') === 'perlu_revisi' ? 'Kirim ulang ke operator untuk ditinjau' : 'Kirim pengajuan';
+    $body .= '<form class="interface-form" method="post" action="' . e(url('warga/pengajuan/berkas')) . '">' . csrf_field() . '<input type="hidden" name="pengajuan_id" value="' . e((string) $requestId) . '"><input type="hidden" name="aksi" value="kirim"><button class="button button--primary" type="submit">' . e($submitLabel) . '</button></form>';
     return $body . '</section>';
 }
 
@@ -247,8 +343,12 @@ function interface_view_benefit_form(array $interface, int $userId, callable $lo
         return $body . '</section>';
     }
     $requirements = $loadRows(static fn (): array => \App\Services\CitizenRequestService::benefitRequirements($userId, $applicationId));
+    $application = $loadRows(static fn (): ?array => \App\Services\CitizenRequestService::citizenBenefitTracking($userId, $applicationId));
+    if (($application['status'] ?? '') === 'perlu_revisi') {
+        $body .= '<div class="alert alert--warning" role="status"><b>Perlu perbaikan</b><br>' . e((string) ($application['catatan_petugas'] ?? 'Perbarui berkas sesuai catatan pengelola.')) . '</div>';
+    }
     if ($requirements !== []) {
-        $body .= '<p class="form-note">Unggah satu berkas untuk setiap persyaratan. Berkas diterima sesuai format dan batas ukuran pada program.</p><form class="interface-form" method="post" enctype="multipart/form-data" action="' . e(url('warga/bansos/daftar')) . '">' . csrf_field() . '<input type="hidden" name="pendaftaran_id" value="' . e((string) $applicationId) . '"><input type="hidden" name="aksi" value="unggah"><label class="field"><span>Persyaratan</span><select name="persyaratan_id" required><option value="">Pilih persyaratan</option>';
+        $body .= '<p class="form-note">Perbaiki atau lengkapi berkas pada pendaftaran yang sama. Setelah dikirim ulang, pendaftaran kembali ke antrean pengelola.</p><form class="interface-form" method="post" enctype="multipart/form-data" action="' . e(url('warga/bansos/daftar')) . '">' . csrf_field() . '<input type="hidden" name="pendaftaran_id" value="' . e((string) $applicationId) . '"><input type="hidden" name="aksi" value="unggah"><label class="field"><span>Persyaratan</span><select name="persyaratan_id" required><option value="">Pilih persyaratan</option>';
         foreach ($requirements as $requirement) {
             $label = (string) $requirement['nama'] . (!empty($requirement['wajib']) ? ' (wajib)' : ' (opsional)');
             if ((int) $requirement['jumlah_berkas'] > 0) $label .= ' · sudah diunggah';
@@ -258,6 +358,7 @@ function interface_view_benefit_form(array $interface, int $userId, callable $lo
     } else {
         $body .= '<p class="form-note">Program ini tidak meminta berkas tambahan.</p>';
     }
-    $body .= '<form class="interface-form" method="post" action="' . e(url('warga/bansos/daftar')) . '">' . csrf_field() . '<input type="hidden" name="pendaftaran_id" value="' . e((string) $applicationId) . '"><input type="hidden" name="aksi" value="kirim"><button class="button button--primary" type="submit">Kirim pendaftaran</button></form>';
+    $submitLabel = ($application['status'] ?? '') === 'perlu_revisi' ? 'Kirim ulang ke pengelola untuk ditinjau' : 'Kirim pendaftaran';
+    $body .= '<form class="interface-form" method="post" action="' . e(url('warga/bansos/daftar')) . '">' . csrf_field() . '<input type="hidden" name="pendaftaran_id" value="' . e((string) $applicationId) . '"><input type="hidden" name="aksi" value="kirim"><button class="button button--primary" type="submit">' . e($submitLabel) . '</button></form>';
     return $body . '</section>';
 }

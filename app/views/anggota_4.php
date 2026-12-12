@@ -133,5 +133,29 @@ function interface_view_benefit_review(array $interface, string $query): string
             $detail .= '<div class="alert alert--error" role="status">Berkas wajib belum lengkap: ' . e(implode(', ', array_column($missing, 'nama'))) . '.</div>';
         }
     }
+    $criteria = [];
+    try {
+        $criteria = \App\Core\Database::fetchAll(
+            'SELECT k.id, k.nama, k.bobot, k.urutan FROM kriteria_bansos k WHERE k.program_id = (SELECT program_id FROM pendaftaran_bansos WHERE id = :id) ORDER BY k.urutan, k.id',
+            ['id' => $applicationId]
+        );
+        foreach ($criteria as &$criterion) {
+            $criterion['opsi'] = \App\Core\Database::fetchAll('SELECT id, label, skor FROM opsi_kriteria_bansos WHERE kriteria_id = :id ORDER BY urutan, id', ['id' => (int) $criterion['id']]);
+        }
+        unset($criterion);
+    } catch (\Throwable) { $criteria = []; }
+
+    $detail .= '<div class="panel-heading"><div><span class="eyebrow">SATU KEPUTUSAN TERPADU</span><h3>Verifikasi, Survey, Penilaian & Jadwal</h3></div></div>';
+    $detail .= '<form class="interface-form" method="post" action="' . e(url('pengelola/pendaftar/verifikasi?id=' . $applicationId)) . '">' . csrf_field() . '<input type="hidden" name="pendaftaran_id" value="' . $applicationId . '"><label class="field"><span>Keputusan verifikasi</span><select name="keputusan" required><option value="">Pilih keputusan</option><option value="setujui">Verifikasi, jadwalkan, nilai & kirim ke Kepala Desa</option><option value="revisi">Minta revisi berkas</option><option value="tolak">Tolak pendaftaran</option></select></label><label class="field"><span>Catatan / hasil keputusan</span><textarea name="catatan" rows="4" required></textarea></label>';
+    $detail .= '<div class="panel-heading"><div><span class="eyebrow">SURVEY LAPANGAN</span><h3>Jadwal & hasil kunjungan</h3></div></div><label class="field"><span>Jadwal survey</span><input type="datetime-local" name="jadwal_at"></label><label class="field"><span>Kondisi rumah</span><select name="kondisi_rumah"><option value="">Pilih kondisi</option><option value="permanen">Permanen</option><option value="semi_permanen">Semi permanen</option><option value="tidak_permanen">Tidak permanen</option></select></label><label class="field"><span>Hasil kunjungan</span><textarea name="hasil_survey" rows="4"></textarea></label><label class="field"><span>Rekomendasi survey</span><select name="rekomendasi"><option value="">Pilih rekomendasi</option><option value="layak">Layak</option><option value="tidak_layak">Tidak layak</option><option value="perlu_kaji_ulang">Perlu kaji ulang</option></select></label>';
+    if ($criteria !== []) {
+        $detail .= '<div class="panel-heading"><div><span class="eyebrow">SCORING</span><h3>Matriks penilaian kriteria</h3></div></div>';
+        foreach ($criteria as $criterion) {
+            $detail .= '<label class="field"><span>' . e((string) $criterion['nama']) . ' · bobot ' . e((string) $criterion['bobot']) . '%</span><select name="opsi_' . (int) $criterion['id'] . '"><option value="">Pilih skor</option>';
+            foreach (($criterion['opsi'] ?? []) as $option) $detail .= '<option value="' . (int) $option['id'] . '">' . e((string) $option['label']) . ' (' . e((string) $option['skor']) . ')</option>';
+            $detail .= '</select></label>';
+        }
+    }
+    $detail .= '<label class="field"><span>Passphrase tanda tangan Pengelola Bansos</span><input type="password" name="passphrase_pengelola" autocomplete="current-password"></label><p class="form-note">Untuk keputusan setujui, jadwal dan hasil survey akan ditandatangani pengelola lalu diteruskan ke Kepala Desa.</p><button class="button button--primary" type="submit">Simpan keputusan terintegrasi</button></form>';
     return $body . $detail . '</section>';
 }

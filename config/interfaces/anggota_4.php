@@ -5,7 +5,7 @@ declare(strict_types=1);
 return [
     'A4.1' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola', 'title' => 'Dashboard Pengelola Bansos', 'description' => 'Ringkasan pendaftar dan tugas pengelolaan.', 'kind' => 'dashboard'],
     'A4.2' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola/pendaftar', 'title' => 'Data Pendaftar Bansos', 'description' => 'Pencarian dan pemilahan pendaftar program.', 'kind' => 'list'],
-    'A4.3' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola/pendaftar/verifikasi', 'title' => 'Verifikasi Berkas Bansos', 'description' => 'Pemeriksaan berkas dan data keluarga.', 'kind' => 'detail'],
+    'A4.3' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola/pendaftar/verifikasi', 'title' => 'Verifikasi, Survey & Scoring Bansos', 'description' => 'Tinjau berkas, jadwal survey, hasil kunjungan, dan penilaian dalam satu proses.', 'kind' => 'detail'],
     'A4.4' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola/penilaian', 'title' => 'Penilaian & Scoring', 'description' => 'Matriks kriteria kelayakan berbobot.', 'kind' => 'scoring'],
     'A4.5' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola/survey', 'title' => 'Jadwal & Hasil Survey', 'description' => 'Penjadwalan kunjungan dan pencatatan hasil.', 'kind' => 'form'],
     'A4.6' => ['module' => 'pengelola', 'role' => 'pengelola_bansos', 'path' => '/pengelola/program', 'title' => 'Master Program Bansos', 'description' => 'Kelola periode, kuota, dan status program.', 'kind' => 'list'],

@@ -268,6 +268,11 @@ try {
     $assert($status === 302 && ($benefit['status'] ?? '') === 'diajukan', 'Pendaftaran bansos tidak berpindah ke status diajukan.');
     $managerRows = interface_rows('A4.2', '');
     $assert(count(array_filter($managerRows, static fn (array $row): bool => (int) $row['id'] === $benefitId)) === 1, 'Pendaftaran yang dikirim tidak muncul di daftar pengelola A4.2.');
+    [$status, $benefitTracking] = $request('/warga/bansos/tracking?id=' . $benefitId);
+    preg_match('/<nav class="workspace-nav">(.*?)<\/nav>/s', $benefitTracking, $benefitNavMatch);
+    $assert($status === 200 && str_contains($benefitTracking, 'PROGRES PENDAFTARAN BANSOS') && str_contains($benefitTracking, 'Dokumen tes wajib') && !str_contains($benefitNavMatch[1] ?? '', 'Tracking Status Bansos'), 'Progres bansos atau status persyaratannya tidak tampil pada detail histori.');
+    [$status, $applicationHistory] = $request('/warga/pengajuan');
+    $assert($status === 200 && str_contains($applicationHistory, (string) $benefitId) && str_contains($applicationHistory, 'BANSOS') && !str_contains($applicationHistory, 'Tracking Status Surat') && !str_contains($applicationHistory, 'Tracking Status Bansos'), 'Histori tidak menggabungkan bansos atau sidebar masih menampilkan menu tracking.');
     [$status, $managerLogin] = $managerRequest('/login');
     [$status] = $managerRequest('/login', ['_csrf' => $csrf($managerLogin), 'identifier' => 'pengelola@desa.test', 'password' => 'Demo@12345']);
     $assert($status === 302, 'Login pengelola demo gagal.');
@@ -307,7 +312,7 @@ try {
     ]);
     $assert($status === 302 && str_contains($headers, '/kades/surat'), 'Operator tidak dapat meneruskan draft ke Kepala Desa.');
 
-    $missingFile = Database::fetch('SELECT b.id, ps.nama FROM berkas_surat b JOIN persyaratan_surat ps ON ps.id = b.persyaratan_id WHERE b.pengajuan_id = :id AND ps.wajib = 1 ORDER BY b.id LIMIT 1', ['id' => $specialRequest['id']]);
+    $missingFile = Database::fetch('SELECT b.id, ps.id AS persyaratan_id, ps.nama FROM berkas_surat b JOIN persyaratan_surat ps ON ps.id = b.persyaratan_id WHERE b.pengajuan_id = :id AND ps.wajib = 1 ORDER BY b.id LIMIT 1', ['id' => $specialRequest['id']]);
     $assert($missingFile !== null, 'Tidak tersedia lampiran wajib untuk tes validasi persetujuan.');
     Database::query('DELETE FROM berkas_surat WHERE id = :id', ['id' => $missingFile['id']]);
     [$status, $incompleteReview] = $operatorRequest('/operator/pengajuan/revisi?id=' . (int) $specialRequest['id']);
@@ -366,6 +371,34 @@ try {
     $assert($status === 302 && ($revisedLetter['status'] ?? '') === 'perlu_revisi' && str_contains((string) $revisedLetter['catatan_petugas'], 'Ktp buram'), 'Keputusan revisi operator tidak tercatat dengan kategori dan keterangan.');
     [$status, $revisionDetail] = $operatorRequest('/operator/pengajuan/detail?id=' . (int) $specialRequest['id']);
     $assert($status === 200 && str_contains($revisionDetail, 'Catatan operator') && str_contains($revisionDetail, 'Unggah ulang foto KTP'), 'Catatan keputusan tidak tampil pada detail verifikasi operator.');
+    [$status, $revisionHistory] = $request('/warga/pengajuan?status=perlu_revisi');
+    $assert($status === 200 && str_contains($revisionHistory, 'Perbaiki / lengkapi berkas') && str_contains($revisionHistory, (string) $specialRequest['id']), 'Histori warga tidak menyediakan tindakan perbaikan pada pengajuan lama.');
+    [$status, $revisionTracking] = $request('/warga/surat/tracking?id=' . (int) $specialRequest['id']);
+    $assert($status === 200 && str_contains($revisionTracking, 'Perbaiki / lengkapi berkas') && str_contains($revisionTracking, 'Unggah ulang foto KTP'), 'Detail alur revisi tidak menyediakan tombol perbaikan atau catatan operator.');
+    [$status, $revisionUpload] = $request('/warga/pengajuan/berkas?id=' . (int) $specialRequest['id']);
+    $assert($status === 200 && str_contains($revisionUpload, 'belum diunggah') && str_contains($revisionUpload, 'KTP'), 'Form perbaikan tidak menampilkan persyaratan yang kurang.');
+    $revisionCountBeforeResubmit = (int) (Database::fetch('SELECT COUNT(*) AS jumlah FROM pengajuan_surat WHERE pemohon_user_id = :user_id', ['user_id' => $user['id']])['jumlah'] ?? 0);
+    [$status] = $request('/warga/pengajuan/berkas', [
+        '_csrf' => $csrf($revisionUpload),
+        'pengajuan_id' => (int) $specialRequest['id'],
+        'persyaratan_id' => (int) $missingFile['persyaratan_id'],
+        'aksi' => 'unggah',
+        'berkas' => new CURLFile($pdf, 'application/pdf', 'perbaikan-ktp.pdf'),
+    ]);
+    $repairedFile = Database::fetch('SELECT path FROM berkas_surat WHERE pengajuan_id = :id AND persyaratan_id = :requirement_id ORDER BY id DESC LIMIT 1', ['id' => $specialRequest['id'], 'requirement_id' => $missingFile['persyaratan_id']]);
+    $assert($status === 302 && $repairedFile !== null, 'Berkas revisi tidak dapat diunggah pada pengajuan yang sama.');
+    $storedFiles[] = dirname(__DIR__) . '/' . $repairedFile['path'];
+    [$status, $revisionUpload] = $request('/warga/pengajuan/berkas?id=' . (int) $specialRequest['id']);
+    [$status, , $headers] = $request('/warga/pengajuan/berkas', [
+        '_csrf' => $csrf($revisionUpload),
+        'pengajuan_id' => (int) $specialRequest['id'],
+        'aksi' => 'kirim',
+    ]);
+    $resubmittedLetter = Database::fetch('SELECT status FROM pengajuan_surat WHERE id = :id', ['id' => $specialRequest['id']]);
+    $revisionCountAfterResubmit = (int) (Database::fetch('SELECT COUNT(*) AS jumlah FROM pengajuan_surat WHERE pemohon_user_id = :user_id', ['user_id' => $user['id']])['jumlah'] ?? 0);
+    $assert($status === 302 && preg_match('#Location: /warga/pengajuan\r?$#m', $headers) === 1 && ($resubmittedLetter['status'] ?? '') === 'diajukan' && $revisionCountAfterResubmit === $revisionCountBeforeResubmit, 'Pengajuan revisi tidak kembali ke antrean operator dengan ID pengajuan yang sama.');
+    [$status, $operatorQueue] = $operatorRequest('/operator/pengajuan');
+    $assert($status === 200 && str_contains($operatorQueue, (string) $specialRequest['id']), 'Pengajuan hasil revisi tidak kembali ke antrean operator.');
 
     [$status] = $request('/warga/bansos/daftar', $benefitFields);
     $assert($status === 302, 'Pendaftaran duplikat tidak kembali dengan validasi.');

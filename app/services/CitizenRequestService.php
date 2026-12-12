@@ -5,6 +5,7 @@ namespace App\Services;
 
 use App\Core\Database;
 use App\Core\Env;
+use App\Core\Request;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -67,12 +68,23 @@ final class CitizenRequestService
             default => '1970-01-01 00:00:00',
         };
         $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
-        $validStatuses = ['draft', 'diajukan', 'verifikasi', 'perlu_revisi', 'ditolak', 'draft_surat', 'menunggu_ttd', 'dikembalikan', 'ditandatangani', 'selesai', 'dibatalkan'];
+        $validStatuses = ['draft', 'diajukan', 'verifikasi', 'verifikasi_berkas', 'perlu_revisi', 'ditolak', 'draft_surat', 'menunggu_ttd', 'dikembalikan', 'ditandatangani', 'selesai', 'survey', 'penilaian', 'menunggu_penetapan', 'layak_ditetapkan', 'tidak_layak', 'ditetapkan', 'disalurkan', 'dibatalkan'];
         if (!in_array($status, $validStatuses, true)) $status = '';
-        return Database::fetchAll(
+        $letters = Database::fetchAll(
             'SELECT p.id, p.nomor_tiket, p.status, p.created_at, p.updated_at, js.kode AS kode_jenis, js.nama AS jenis_surat FROM pengajuan_surat p JOIN jenis_surat js ON js.id = p.jenis_surat_id WHERE p.pemohon_user_id = :user_id AND p.created_at >= :from_date AND (:status = \'\' OR p.status = :status_filter) AND (:empty = \'\' OR p.nomor_tiket LIKE :ticket OR js.nama LIKE :jenis) ORDER BY p.created_at DESC, p.id DESC LIMIT 100',
             ['user_id' => $userId, 'from_date' => $from, 'status' => $status, 'status_filter' => $status, 'empty' => $query, 'ticket' => $search, 'jenis' => $search]
         );
+        $benefits = Database::fetchAll(
+            'SELECT p.id, p.nomor_tiket, p.status, p.created_at, p.updated_at, pr.nama AS jenis_surat FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id WHERE p.pemohon_user_id = :user_id AND p.created_at >= :from_date AND (:status = \'\' OR p.status = :status_filter) AND (:empty = \'\' OR p.nomor_tiket LIKE :ticket OR pr.nama LIKE :program) ORDER BY p.created_at DESC, p.id DESC LIMIT 100',
+            ['user_id' => $userId, 'from_date' => $from, 'status' => $status, 'status_filter' => $status, 'empty' => $query, 'ticket' => $search, 'program' => $search]
+        );
+        foreach ($letters as &$row) $row['jenis_layanan'] = 'surat';
+        unset($row);
+        foreach ($benefits as &$row) $row['jenis_layanan'] = 'bansos';
+        unset($row);
+        $rows = array_merge($letters, $benefits);
+        usort($rows, static fn (array $left, array $right): int => strcmp((string) $right['created_at'], (string) $left['created_at']));
+        return array_slice($rows, 0, 100);
     }
 
     public static function citizenLetterTracking(int $userId, int $requestId): ?array
@@ -86,7 +98,33 @@ final class CitizenRequestService
             'SELECT dari_status, ke_status, catatan, created_at FROM riwayat_status_surat WHERE pengajuan_id = :id ORDER BY created_at, id',
             ['id' => $requestId]
         );
+        $request['persyaratan'] = Database::fetchAll(
+            'SELECT ps.id, ps.nama, ps.wajib, COUNT(b.id) AS jumlah_berkas, MAX(b.nama_asli) AS berkas_terakhir FROM pengajuan_surat p JOIN persyaratan_surat ps ON ps.jenis_surat_id = p.jenis_surat_id LEFT JOIN berkas_surat b ON b.pengajuan_id = p.id AND b.persyaratan_id = ps.id WHERE p.id = :id AND p.pemohon_user_id = :user_id GROUP BY ps.id, ps.nama, ps.wajib, ps.urutan ORDER BY ps.urutan, ps.id',
+            ['id' => $requestId, 'user_id' => $userId]
+        );
         return $request;
+    }
+
+    public static function citizenBenefitTracking(int $userId, int $applicationId): ?array
+    {
+        $application = Database::fetch(
+            'SELECT p.id, p.nomor_tiket, p.status, p.catatan_petugas, p.created_at, pr.nama AS program FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id WHERE p.id = :id AND p.pemohon_user_id = :user_id',
+            ['id' => $applicationId, 'user_id' => $userId]
+        );
+        if (!$application) return null;
+        $application['riwayat'] = Database::fetchAll(
+            'SELECT dari_status, ke_status, catatan, created_at FROM riwayat_status_bansos WHERE pendaftaran_id = :id ORDER BY created_at, id',
+            ['id' => $applicationId]
+        );
+        $application['persyaratan'] = Database::fetchAll(
+            'SELECT pb.id, pb.nama, pb.wajib, COUNT(b.id) AS jumlah_berkas, MAX(b.nama_asli) AS berkas_terakhir FROM pendaftaran_bansos p JOIN persyaratan_bansos pb ON pb.program_id = p.program_id LEFT JOIN berkas_bansos b ON b.pendaftaran_id = p.id AND b.persyaratan_id = pb.id AND b.jenis_berkas = \'persyaratan\' WHERE p.id = :id AND p.pemohon_user_id = :user_id GROUP BY pb.id, pb.nama, pb.wajib, pb.urutan ORDER BY pb.urutan, pb.id',
+            ['id' => $applicationId, 'user_id' => $userId]
+        );
+        $benefitSchedule = self::citizenBenefitSchedule($userId, $applicationId);
+        $application['survey'] = $benefitSchedule['survey'] ?? null;
+        $application['penilaian'] = $benefitSchedule['penilaian'] ?? null;
+        $application['dokumen'] = $benefitSchedule['dokumen'] ?? null;
+        return $application;
     }
 
     public static function householdMembers(int $userId): array
@@ -131,7 +169,7 @@ final class CitizenRequestService
     public static function letterRequirements(int $userId, int $requestId): array
     {
         return Database::fetchAll(
-            'SELECT ps.id, ps.nama, ps.wajib, ps.tipe_berkas, ps.maks_ukuran_kb FROM pengajuan_surat p JOIN persyaratan_surat ps ON ps.jenis_surat_id = p.jenis_surat_id WHERE p.id = :request_id AND p.pemohon_user_id = :user_id ORDER BY ps.urutan, ps.id',
+            'SELECT ps.id, ps.nama, ps.wajib, ps.tipe_berkas, ps.maks_ukuran_kb, COUNT(b.id) AS jumlah_berkas, MAX(b.nama_asli) AS berkas_terakhir FROM pengajuan_surat p JOIN persyaratan_surat ps ON ps.jenis_surat_id = p.jenis_surat_id LEFT JOIN berkas_surat b ON b.pengajuan_id = p.id AND b.persyaratan_id = ps.id WHERE p.id = :request_id AND p.pemohon_user_id = :user_id GROUP BY ps.id, ps.nama, ps.wajib, ps.tipe_berkas, ps.maks_ukuran_kb, ps.urutan ORDER BY ps.urutan, ps.id',
             ['request_id' => $requestId, 'user_id' => $userId]
         );
     }
@@ -334,10 +372,6 @@ final class CitizenRequestService
             $signature = hash_hmac('sha256', $actualHash, $secret);
             $insert = $pdo->prepare("INSERT INTO tanda_tangan_digital (dokumen_surat_id, penandatangan_user_id, hash_dokumen, signature, verify_token, status, ditandatangani_at, ip, user_agent) VALUES (:document_id, :user_id, :hash, :signature, :token, 'valid', NOW(), :ip, :user_agent)");
             $insert->execute(['document_id' => $document['id'], 'user_id' => $headId, 'hash' => $actualHash, 'signature' => $signature, 'token' => $token, 'ip' => $ip, 'user_agent' => mb_substr($userAgent, 0, 255)]);
-            $pdo->prepare("UPDATE pengajuan_surat SET status = 'selesai', selesai_at = NOW() WHERE id = :id AND status = 'menunggu_ttd'")->execute(['id' => $requestId]);
-            $history = $pdo->prepare("INSERT INTO riwayat_status_surat (pengajuan_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, 'menunggu_ttd', 'selesai', :user_id, :note)");
-            $history->execute(['id' => $requestId, 'user_id' => $headId, 'note' => 'Surat ditandatangani secara digital. Nomor surat: ' . $number]);
-            return $token;
         });
     }
 
@@ -651,7 +685,7 @@ final class CitizenRequestService
                 'SELECT p.id, p.status, b.status AS program_status, (b.buka_at <= NOW() AND b.tutup_at >= NOW()) AS periode_aktif FROM pendaftaran_bansos p JOIN program_bansos b ON b.id = p.program_id WHERE p.id = :id AND p.pemohon_user_id = :user_id FOR UPDATE',
                 ['id' => $applicationId, 'user_id' => $userId]
             );
-            if (!$application || !in_array($application['status'], ['draft', 'perlu_revisi'], true) || $application['program_status'] !== 'dibuka' || !(bool) $application['periode_aktif']) {
+            if (!$application || !in_array($application['status'], ['draft', 'perlu_revisi'], true) || ($application['status'] === 'draft' && ($application['program_status'] !== 'dibuka' || !(bool) $application['periode_aktif']))) {
                 throw new RuntimeException('Pendaftaran tidak ditemukan atau tidak dapat dikirim.');
             }
             $missing = Database::fetch(
@@ -666,5 +700,190 @@ final class CitizenRequestService
             $history = $pdo->prepare("INSERT INTO riwayat_status_bansos (pendaftaran_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, :from_status, 'diajukan', :user_id, 'Pendaftaran bantuan dikirim oleh warga.')");
             $history->execute(['id' => $applicationId, 'from_status' => $application['status'], 'user_id' => $userId]);
         });
+    }
+
+    public static function citizenBenefitSchedule(int $userId, int $applicationId): ?array
+    {
+        $application = Database::fetch(
+            'SELECT p.id, p.nomor_tiket, p.status, p.catatan_petugas, pr.nama AS program FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id WHERE p.id = :id AND p.pemohon_user_id = :user_id',
+            ['id' => $applicationId, 'user_id' => $userId]
+        );
+        if (!$application) return null;
+        $application['survey'] = Database::fetch(
+            'SELECT jadwal_at, status, hasil_ringkasan, kondisi_rumah, rekomendasi, selesai_at FROM survey_bansos WHERE pendaftaran_id = :id ORDER BY jadwal_at DESC LIMIT 1',
+            ['id' => $applicationId]
+        );
+        $application['penilaian'] = Database::fetch(
+            'SELECT total_skor, hasil, catatan, status, final_at FROM penilaian_bansos WHERE pendaftaran_id = :id ORDER BY id DESC LIMIT 1',
+            ['id' => $applicationId]
+        );
+        $application['dokumen'] = Database::fetch(
+            "SELECT sk.id, sk.nomor_sk, sk.status, sk.konten_html, sk.tanggal_sk, t.verify_token, t.ditandatangani_at FROM sk_bansos sk JOIN sk_bansos_penerima sp ON sp.sk_id = sk.id LEFT JOIN tanda_tangan_digital t ON t.sk_bansos_id = sk.id AND t.status = 'valid' WHERE sp.pendaftaran_id = :id AND sk.status = 'disetujui' ORDER BY sk.updated_at DESC, sk.id DESC LIMIT 1",
+            ['id' => $applicationId]
+        );
+        return $application;
+    }
+
+    public static function processBenefitUnified(int $managerId, int $applicationId, array $input): int
+    {
+        $decision = self::inputText($input, 'keputusan');
+        if (!in_array($decision, ['setujui', 'revisi', 'tolak'], true)) {
+            throw new RuntimeException('Pilih keputusan verifikasi yang valid.');
+        }
+        $notes = self::inputText($input, 'catatan');
+        if ($notes === '' || mb_strlen($notes) > 2000) {
+            throw new RuntimeException('Catatan verifikasi wajib diisi maksimal 2.000 karakter.');
+        }
+
+        return Database::transaction(static function (PDO $pdo) use ($managerId, $applicationId, $decision, $notes, $input): int {
+            $application = Database::fetch(
+                'SELECT p.id, p.nomor_tiket, p.status, p.program_id, pr.nama AS program, pr.ambang_kelayakan, u.nama AS nama_pemohon FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id JOIN users u ON u.id = p.pemohon_user_id WHERE p.id = :id FOR UPDATE',
+                ['id' => $applicationId]
+            );
+            if (!$application) throw new RuntimeException('Pendaftaran bansos tidak ditemukan.');
+
+            $oldStatus = (string) $application['status'];
+            if ($decision === 'revisi') {
+                $pdo->prepare("UPDATE pendaftaran_bansos SET status = 'perlu_revisi', catatan_petugas = :notes WHERE id = :id")->execute(['notes' => $notes, 'id' => $applicationId]);
+                $pdo->prepare("INSERT INTO riwayat_status_bansos (pendaftaran_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, :old, 'perlu_revisi', :user, :notes)")->execute(['id' => $applicationId, 'old' => $oldStatus, 'user' => $managerId, 'notes' => $notes]);
+                return 0;
+            }
+            if ($decision === 'tolak') {
+                $pdo->prepare("UPDATE pendaftaran_bansos SET status = 'ditolak', catatan_petugas = :notes WHERE id = :id")->execute(['notes' => $notes, 'id' => $applicationId]);
+                $pdo->prepare("INSERT INTO riwayat_status_bansos (pendaftaran_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, :old, 'ditolak', :user, :notes)")->execute(['id' => $applicationId, 'old' => $oldStatus, 'user' => $managerId, 'notes' => $notes]);
+                return 0;
+            }
+
+            $schedule = self::inputText($input, 'jadwal_at');
+            $houseCondition = self::inputText($input, 'kondisi_rumah');
+            $result = self::inputText($input, 'hasil_survey');
+            $recommendation = self::inputText($input, 'rekomendasi');
+            $passphrase = self::inputText($input, 'passphrase_pengelola');
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/', $schedule) || !in_array($houseCondition, ['permanen', 'semi_permanen', 'tidak_permanen'], true) || mb_strlen($result) < 10 || mb_strlen($result) > 2000 || !in_array($recommendation, ['layak', 'tidak_layak', 'perlu_kaji_ulang'], true) || $passphrase === '') {
+                throw new RuntimeException('Lengkapi jadwal, kondisi rumah, hasil survey, rekomendasi, dan passphrase pengelola.');
+            }
+
+            $manager = Database::fetch('SELECT nama, ttd_passphrase_hash FROM users WHERE id = :id AND status = \'aktif\' AND deleted_at IS NULL', ['id' => $managerId]);
+            if (!$manager || !is_string($manager['ttd_passphrase_hash']) || !password_verify($passphrase, $manager['ttd_passphrase_hash'])) {
+                throw new RuntimeException('Passphrase tanda tangan pengelola tidak sesuai.');
+            }
+
+            $pdo->prepare("UPDATE berkas_bansos SET status_verifikasi = 'valid', catatan = NULL WHERE pendaftaran_id = :id")->execute(['id' => $applicationId]);
+            $scheduleValue = str_replace('T', ' ', $schedule) . ':00';
+            $survey = $pdo->prepare("INSERT INTO survey_bansos (pendaftaran_id, petugas_user_id, jadwal_at, status, hasil_ringkasan, kondisi_rumah, rekomendasi, selesai_at) VALUES (:id, :manager, :schedule, 'selesai', :result, :condition, :recommendation, NOW()) ON DUPLICATE KEY UPDATE petugas_user_id = VALUES(petugas_user_id), jadwal_at = VALUES(jadwal_at), status = 'selesai', hasil_ringkasan = VALUES(hasil_ringkasan), kondisi_rumah = VALUES(kondisi_rumah), rekomendasi = VALUES(rekomendasi), selesai_at = NOW()");
+            $survey->execute(['id' => $applicationId, 'manager' => $managerId, 'schedule' => $scheduleValue, 'result' => $result, 'condition' => $houseCondition, 'recommendation' => $recommendation]);
+
+            $criteria = Database::fetchAll('SELECT id, nama, bobot FROM kriteria_bansos WHERE program_id = :program ORDER BY urutan, id', ['program' => (int) $application['program_id']]);
+            $total = 0.0;
+            $detailRows = [];
+            foreach ($criteria as $criterion) {
+                $optionId = filter_var($input['opsi_' . (int) $criterion['id']] ?? null, FILTER_VALIDATE_INT);
+                if (!$optionId) throw new RuntimeException('Lengkapi penilaian untuk semua kriteria.');
+                $option = Database::fetch('SELECT id, label, skor FROM opsi_kriteria_bansos WHERE id = :id AND kriteria_id = :criterion', ['id' => $optionId, 'criterion' => (int) $criterion['id']]);
+                if (!$option) throw new RuntimeException('Pilihan kriteria tidak valid.');
+                $weighted = ((float) $option['skor'] / 100) * (float) $criterion['bobot'];
+                $total += $weighted;
+                $detailRows[] = [$criterion['id'], $optionId, (float) $option['skor'], $weighted, (string) $criterion['nama'] . ': ' . (string) $option['label']];
+            }
+            $eligible = $criteria === []
+                ? $recommendation === 'layak'
+                : ($recommendation === 'layak' && $total >= (float) $application['ambang_kelayakan']);
+            $assessmentResult = $eligible ? 'layak' : 'tidak_layak';
+
+            $insertAssessment = $pdo->prepare("INSERT INTO penilaian_bansos (pendaftaran_id, penilai_user_id, total_skor, hasil, catatan, status, final_at) VALUES (:id, :manager, :total, :hasil, :notes, 'final', NOW()) ON DUPLICATE KEY UPDATE penilai_user_id = VALUES(penilai_user_id), total_skor = VALUES(total_skor), hasil = VALUES(hasil), catatan = VALUES(catatan), status = 'final', final_at = NOW()");
+            $insertAssessment->execute(['id' => $applicationId, 'manager' => $managerId, 'total' => $total, 'hasil' => $assessmentResult, 'notes' => $notes]);
+            $assessmentId = (int) Database::fetch('SELECT id FROM penilaian_bansos WHERE pendaftaran_id = :id', ['id' => $applicationId])['id'];
+            $pdo->prepare('DELETE FROM penilaian_bansos_detail WHERE penilaian_id = :id')->execute(['id' => $assessmentId]);
+            $detailInsert = $pdo->prepare('INSERT INTO penilaian_bansos_detail (penilaian_id, kriteria_id, opsi_id, skor, nilai_terbobot, catatan) VALUES (:assessment, :criterion, :option, :score, :weighted, :note)');
+            foreach ($detailRows as [$criterionId, $optionId, $score, $weighted, $note]) {
+                $detailInsert->execute(['assessment' => $assessmentId, 'criterion' => $criterionId, 'option' => $optionId, 'score' => $score, 'weighted' => $weighted, 'note' => mb_substr($note, 0, 255)]);
+            }
+
+            $newStatus = $eligible ? 'layak_ditetapkan' : 'tidak_layak';
+            $pdo->prepare('UPDATE pendaftaran_bansos SET status = :status, catatan_petugas = :notes WHERE id = :id')->execute(['status' => $newStatus, 'notes' => $notes, 'id' => $applicationId]);
+            $pdo->prepare("INSERT INTO riwayat_status_bansos (pendaftaran_id, dari_status, ke_status, oleh_user_id, catatan) VALUES (:id, :old, :new, :user, :notes)")->execute(['id' => $applicationId, 'old' => $oldStatus, 'new' => $newStatus, 'user' => $managerId, 'notes' => $notes]);
+
+            $sk = $pdo->prepare("INSERT INTO sk_bansos (program_id, judul, status, diajukan_oleh, catatan_kades, konten_html) VALUES (:program, :title, 'menunggu_approval', :manager, NULL, :content)");
+            $skContent = '<article><h1>Jadwal dan Hasil Survey Bansos</h1><p><b>Nomor tiket:</b> ' . htmlspecialchars((string) $application['nomor_tiket'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Pemohon:</b> ' . htmlspecialchars((string) $application['nama_pemohon'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Program:</b> ' . htmlspecialchars((string) $application['program'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Jadwal survey:</b> ' . htmlspecialchars($scheduleValue, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Hasil survey:</b> ' . nl2br(htmlspecialchars($result, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) . '</p><p><b>Kondisi rumah:</b> ' . htmlspecialchars($houseCondition, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Rekomendasi:</b> ' . htmlspecialchars($recommendation, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p><p><b>Skor akhir:</b> ' . number_format($total, 2, ',', '.') . ' (' . $assessmentResult . ')</p><div class="digital-signature"><p>Ditandatangani oleh Pengelola Bansos: ' . htmlspecialchars((string) $manager['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p></div></article>';
+            $sk->execute(['program' => (int) $application['program_id'], 'title' => 'Jadwal & Hasil Survey - ' . (string) $application['nomor_tiket'], 'manager' => $managerId, 'content' => $skContent]);
+            $skId = (int) $pdo->lastInsertId();
+            $ranking = (int) $pdo->query('SELECT COUNT(*) + 1 FROM sk_bansos_penerima sp JOIN sk_bansos sk ON sk.id = sp.sk_id WHERE sk.program_id = ' . (int) $application['program_id'])->fetchColumn();
+            $recipient = $pdo->prepare('INSERT INTO sk_bansos_penerima (sk_id, pendaftaran_id, peringkat, total_skor) VALUES (:sk, :pendaftaran, :rank, :total)');
+            $recipient->execute(['sk' => $skId, 'pendaftaran' => $applicationId, 'rank' => $ranking, 'total' => $total]);
+
+            $secret = base64_decode((string) Env::get('APP_KEY', ''), true);
+            if (is_string($secret) && strlen($secret) === 32) {
+                $hash = hash('sha256', $skContent);
+                $pdo->prepare('UPDATE sk_bansos SET hash_sha256 = :hash WHERE id = :id')->execute(['hash' => $hash, 'id' => $skId]);
+                $token = bin2hex(random_bytes(16));
+                $signature = hash_hmac('sha256', $hash, $secret);
+                $pdo->prepare("INSERT INTO tanda_tangan_digital (sk_bansos_id, penandatangan_user_id, hash_dokumen, signature, verify_token, status, ditandatangani_at, ip, user_agent) VALUES (:sk, :manager, :hash, :signature, :token, 'valid', NOW(), :ip, :agent)")->execute(['sk' => $skId, 'manager' => $managerId, 'hash' => $hash, 'signature' => $signature, 'token' => $token, 'ip' => (string) Request::ip(), 'agent' => mb_substr((string) Request::userAgent(), 0, 255)]);
+            }
+            return $skId;
+        });
+    }
+
+    public static function headBenefitRows(string $query = ''): array
+    {
+        $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';
+        return Database::fetchAll(
+            'SELECT sk.id, sk.nomor_sk, sk.judul, sk.status, sk.created_at, pr.nama AS program, u.nama AS diajukan_oleh FROM sk_bansos sk JOIN program_bansos pr ON pr.id = sk.program_id JOIN users u ON u.id = sk.diajukan_oleh WHERE sk.status = \'menunggu_approval\' AND (:empty = \'\' OR sk.judul LIKE :judul OR pr.nama LIKE :program OR u.nama LIKE :user) ORDER BY sk.created_at, sk.id LIMIT 100',
+            ['empty' => $query, 'judul' => $search, 'program' => $search, 'user' => $search]
+        );
+    }
+
+    public static function headBenefitDetail(int $skId): ?array
+    {
+        return Database::fetch(
+            'SELECT sk.*, pr.nama AS program, u.nama AS diajukan_oleh FROM sk_bansos sk JOIN program_bansos pr ON pr.id = sk.program_id JOIN users u ON u.id = sk.diajukan_oleh WHERE sk.id = :id AND sk.status = \'menunggu_approval\'',
+            ['id' => $skId]
+        );
+    }
+
+    public static function signBenefitSk(int $headId, int $skId, string $passphrase, string $ip, string $userAgent): string
+    {
+        $user = Database::fetch('SELECT nama, ttd_passphrase_hash FROM users WHERE id = :id AND status = \'aktif\' AND deleted_at IS NULL', ['id' => $headId]);
+        if (!$user || !is_string($user['ttd_passphrase_hash']) || !password_verify($passphrase, $user['ttd_passphrase_hash'])) throw new RuntimeException('Passphrase tanda tangan Kepala Desa tidak sesuai.');
+        $secret = base64_decode((string) Env::get('APP_KEY', ''), true);
+        if (!is_string($secret) || strlen($secret) !== 32) throw new RuntimeException('Kunci aplikasi belum siap untuk tanda tangan digital.');
+        return Database::transaction(static function (PDO $pdo) use ($headId, $skId, $ip, $userAgent, $secret, $user): string {
+            $sk = Database::fetch("SELECT * FROM sk_bansos WHERE id = :id AND status = 'menunggu_approval' FOR UPDATE", ['id' => $skId]);
+            if (!$sk) throw new RuntimeException('Dokumen tidak ditemukan atau sudah diproses.');
+            $year = (int) date('Y');
+            $counter = $pdo->prepare('INSERT INTO penomoran (kunci, nilai) VALUES (:key, LAST_INSERT_ID(1)) ON DUPLICATE KEY UPDATE nilai = LAST_INSERT_ID(nilai + 1)');
+            $counter->execute(['key' => 'sk_bansos_' . $year]);
+            $sequence = (int) $pdo->lastInsertId();
+            $number = sprintf('470/%03d/SKBANSOS/%d', $sequence, $year);
+            $token = bin2hex(random_bytes(16));
+            $content = (string) $sk['konten_html'] . '<div class="digital-signature"><p>Ditandatangani secara digital oleh Kepala Desa ' . htmlspecialchars((string) $user['nama'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '.</p><p>Kode verifikasi: ' . $token . '</p></div>';
+            $hash = hash('sha256', $content);
+            $pdo->prepare("UPDATE sk_bansos SET nomor_sk = :number, status = 'disetujui', tanggal_sk = CURDATE(), hash_sha256 = :hash, konten_html = :content, updated_at = NOW() WHERE id = :id")->execute(['number' => $number, 'hash' => $hash, 'content' => $content, 'id' => $skId]);
+            $signature = hash_hmac('sha256', $hash, $secret);
+            $pdo->prepare("INSERT INTO tanda_tangan_digital (sk_bansos_id, penandatangan_user_id, hash_dokumen, signature, verify_token, status, ditandatangani_at, ip, user_agent) VALUES (:sk, :head, :hash, :signature, :token, 'valid', NOW(), :ip, :agent)")->execute(['sk' => $skId, 'head' => $headId, 'hash' => $hash, 'signature' => $signature, 'token' => $token, 'ip' => $ip, 'agent' => mb_substr($userAgent, 0, 255)]);
+            $history = $pdo->prepare("INSERT INTO riwayat_status_bansos (pendaftaran_id, dari_status, ke_status, oleh_user_id, catatan) SELECT sp.pendaftaran_id, p.status, 'ditetapkan', :head, 'SK bansos disetujui dan ditandatangani Kepala Desa.' FROM sk_bansos_penerima sp JOIN pendaftaran_bansos p ON p.id = sp.pendaftaran_id WHERE sp.sk_id = :sk");
+            $history->execute(['sk' => $skId, 'head' => $headId]);
+            $pdo->prepare("UPDATE pendaftaran_bansos p JOIN sk_bansos_penerima sp ON sp.pendaftaran_id = p.id SET p.status = 'ditetapkan', p.selesai_at = NOW() WHERE sp.sk_id = :sk")->execute(['sk' => $skId]);
+            return $token;
+        });
+    }
+
+    public static function verifyBenefitSk(string $token): ?array
+    {
+        if (preg_match('/^[a-f0-9]{32}$/D', $token) !== 1) return null;
+        $record = Database::fetch(
+            "SELECT t.status AS signature_status, t.hash_dokumen, t.signature, t.ditandatangani_at, sk.id AS document_id, sk.nomor_sk, sk.hash_sha256, sk.konten_html, p.nomor_tiket, u.nama AS nama_pemohon, pr.nama AS jenis_surat FROM tanda_tangan_digital t JOIN sk_bansos sk ON sk.id = t.sk_bansos_id JOIN sk_bansos_penerima sp ON sp.sk_id = sk.id JOIN pendaftaran_bansos p ON p.id = sp.pendaftaran_id JOIN users u ON u.id = p.pemohon_user_id JOIN program_bansos pr ON pr.id = sk.program_id WHERE t.verify_token = :token AND sk.status = 'disetujui' LIMIT 1",
+            ['token' => $token]
+        );
+        if (!$record) return null;
+        $secret = base64_decode((string) Env::get('APP_KEY', ''), true);
+        $contentHash = hash('sha256', (string) $record['konten_html']);
+        $expected = is_string($secret) ? hash_hmac('sha256', (string) $record['hash_dokumen'], $secret) : '';
+        $record['nomor_surat'] = $record['nomor_sk'];
+        $record['valid'] = $record['signature_status'] === 'valid'
+            && is_string($secret) && strlen($secret) === 32
+            && hash_equals((string) $record['hash_sha256'], $contentHash)
+            && hash_equals((string) $record['hash_dokumen'], $contentHash)
+            && hash_equals((string) $record['signature'], $expected);
+        return $record;
     }
 }
