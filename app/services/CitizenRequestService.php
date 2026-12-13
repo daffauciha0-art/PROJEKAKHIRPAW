@@ -181,6 +181,147 @@ final class CitizenRequestService
         ) ?? [];
     }
 
+    public static function operatorLetterTemplates(): array
+    {
+        return Database::fetchAll(
+            'SELECT js.id, js.kode, js.nama AS jenis_surat, ts.id AS template_id, ts.versi, ts.judul, ts.konten_html
+             FROM jenis_surat js
+             LEFT JOIN template_surat ts ON ts.jenis_surat_id = js.id AND ts.aktif = 1
+             WHERE js.aktif = 1 AND js.deleted_at IS NULL
+             ORDER BY js.urutan, js.nama'
+        );
+    }
+
+    public static function saveLetterTemplate(int $operatorId, int $typeId, string $title, string $content): int
+    {
+        $title = trim($title);
+        $content = trim($content);
+        if ($operatorId < 1 || $typeId < 1) {
+            throw new RuntimeException('Pilih jenis surat yang valid.');
+        }
+        if ($title === '' || mb_strlen($title) > 180) {
+            throw new RuntimeException('Judul template wajib diisi dan maksimal 180 karakter.');
+        }
+        if ($content === '' || mb_strlen($content) > 100000) {
+            throw new RuntimeException('Isi template wajib diisi dan maksimal 100.000 karakter.');
+        }
+        $content = self::sanitizeLetterTemplate($content);
+
+        return Database::transaction(static function (PDO $pdo) use ($operatorId, $typeId, $title, $content): int {
+            $type = Database::fetch(
+                'SELECT id FROM jenis_surat WHERE id = :id AND aktif = 1 AND deleted_at IS NULL FOR UPDATE',
+                ['id' => $typeId]
+            );
+            if (!$type) {
+                throw new RuntimeException('Jenis surat tidak ditemukan atau sedang nonaktif.');
+            }
+
+            $version = Database::fetch(
+                'SELECT COALESCE(MAX(versi), 0) + 1 AS next_version FROM template_surat WHERE jenis_surat_id = :id',
+                ['id' => $typeId]
+            );
+            $nextVersion = (int) ($version['next_version'] ?? 1);
+            Database::query('UPDATE template_surat SET aktif = 0 WHERE jenis_surat_id = :id AND aktif = 1', ['id' => $typeId]);
+            $insert = $pdo->prepare(
+                'INSERT INTO template_surat (jenis_surat_id, versi, judul, konten_html, aktif, dibuat_oleh)
+                 VALUES (:type_id, :version, :title, :content, 1, :user_id)'
+            );
+            $insert->execute([
+                'type_id' => $typeId,
+                'version' => $nextVersion,
+                'title' => $title,
+                'content' => $content,
+                'user_id' => $operatorId,
+            ]);
+
+            return $nextVersion;
+        });
+    }
+
+    private static function sanitizeLetterTemplate(string $html): string
+    {
+        if (!class_exists(\DOMDocument::class)) {
+            throw new RuntimeException('Editor template membutuhkan dukungan DOM pada PHP.');
+        }
+
+        $previousErrorMode = libxml_use_internal_errors(true);
+        $document = new \DOMDocument('1.0', 'UTF-8');
+        try {
+            $loaded = $document->loadHTML(
+                '<?xml encoding="UTF-8"><html><body><div id="template-root">' . $html . '</div></body></html>',
+                LIBXML_HTML_NODEFDTD | LIBXML_NONET
+            );
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previousErrorMode);
+        }
+        $root = $loaded ? $document->getElementById('template-root') : null;
+        if (!$root) {
+            throw new RuntimeException('Isi template tidak dapat dibaca. Periksa kembali format HTML.');
+        }
+
+        $markup = '';
+        foreach ($root->childNodes as $child) {
+            $markup .= self::sanitizeLetterTemplateNode($child);
+        }
+        if (trim($markup) === '') {
+            throw new RuntimeException('Isi template tidak berisi elemen surat yang dapat digunakan.');
+        }
+
+        return trim($markup);
+    }
+
+    private static function sanitizeLetterTemplateNode(\DOMNode $node): string
+    {
+        if ($node->nodeType === XML_TEXT_NODE) {
+            return htmlspecialchars($node->nodeValue ?? '', ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        }
+        if ($node->nodeType !== XML_ELEMENT_NODE) {
+            return '';
+        }
+
+        $tag = strtolower($node->nodeName);
+        $allowedTags = ['article', 'header', 'div', 'span', 'h1', 'h2', 'h3', 'p', 'small', 'b', 'strong', 'i', 'em', 'br', 'hr', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tfoot', 'tr', 'th', 'td', 'img'];
+        $removedTags = ['script', 'style', 'iframe', 'object', 'embed', 'form', 'input', 'button', 'svg', 'math'];
+        if (in_array($tag, $removedTags, true)) {
+            return '';
+        }
+        if (!in_array($tag, $allowedTags, true)) {
+            $children = '';
+            foreach ($node->childNodes as $child) {
+                $children .= self::sanitizeLetterTemplateNode($child);
+            }
+            return $children;
+        }
+
+        $attributes = '';
+        if ($node->hasAttributes()) {
+            foreach ($node->attributes as $attribute) {
+                $name = strtolower($attribute->nodeName);
+                $value = trim($attribute->nodeValue ?? '');
+                if ($name === 'class' && preg_match('/^[a-zA-Z0-9 _-]{1,120}$/D', $value) === 1) {
+                    $attributes .= ' class="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                } elseif ($tag === 'img' && $name === 'src' && $value === '{{logo_desa}}') {
+                    $attributes .= ' src="{{logo_desa}}"';
+                } elseif ($tag === 'img' && $name === 'alt') {
+                    $attributes .= ' alt="' . htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '"';
+                } elseif (in_array($tag, ['th', 'td'], true) && in_array($name, ['colspan', 'rowspan'], true) && preg_match('/^[1-9][0-9]{0,2}$/D', $value) === 1) {
+                    $attributes .= ' ' . $name . '="' . $value . '"';
+                }
+            }
+        }
+
+        if (in_array($tag, ['br', 'hr', 'img'], true)) {
+            return '<' . $tag . $attributes . '>';
+        }
+
+        $children = '';
+        foreach ($node->childNodes as $child) {
+            $children .= self::sanitizeLetterTemplateNode($child);
+        }
+        return '<' . $tag . $attributes . '>' . $children . '</' . $tag . '>';
+    }
+
     public static function operatorLetterRows(string $query = ''): array
     {
         $search = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $query) . '%';

@@ -25,6 +25,7 @@ $benefitIds = [];
 $storedFiles = [];
 $documentIds = [];
 $templateIds = [];
+$templateToRestoreId = null;
 $signatureIds = [];
 $existingTemplateIds = [];
 $testProgramId = null;
@@ -288,6 +289,27 @@ try {
     [$status, $operatorLogin] = $operatorRequest('/login');
     [$status] = $operatorRequest('/login', ['_csrf' => $csrf($operatorLogin), 'identifier' => 'operator@desa.test', 'password' => 'Demo@12345']);
     $assert($status === 302, 'Login operator demo gagal.');
+    [$status, $templatePage] = $operatorRequest('/operator/template?jenis_surat_id=' . (int) $generalType['id']);
+    $assert($status === 200 && str_contains($templatePage, 'Atur isi surat per jenis') && str_contains($templatePage, 'Simpan versi aktif'), 'Configurator tidak menampilkan editor template surat.');
+    $previousTemplate = Database::fetch('SELECT id, versi FROM template_surat WHERE jenis_surat_id = :id AND aktif = 1 ORDER BY versi DESC LIMIT 1', ['id' => $generalType['id']]);
+    $templateToRestoreId = $previousTemplate ? (int) $previousTemplate['id'] : null;
+    [$status, , $headers] = $operatorRequest('/operator/template?jenis_surat_id=' . (int) $generalType['id'], [
+        '_csrf' => $csrf($templatePage),
+        'jenis_surat_id' => (int) $generalType['id'],
+        'judul' => 'Template uji configurator',
+        'konten_html' => '<article><h1>{{jenis_surat}}</h1><p>Konten konfigurator uji: {{nama}}</p><script>alert(1)</script><p onclick="alert(1)">Bagian aman</p></article>',
+    ]);
+    $activeTemplate = Database::fetch('SELECT id, versi, judul, konten_html FROM template_surat WHERE jenis_surat_id = :id AND aktif = 1 ORDER BY versi DESC LIMIT 1', ['id' => $generalType['id']]);
+    if ($activeTemplate && !in_array((int) $activeTemplate['id'], $existingTemplateIds, true)) $templateIds[] = (int) $activeTemplate['id'];
+    $assert(
+        $status === 302
+        && str_contains($headers, '/operator/template?jenis_surat_id=' . (int) $generalType['id'])
+        && $activeTemplate !== null
+        && (int) $activeTemplate['versi'] === (int) ($previousTemplate['versi'] ?? 0) + 1
+        && !str_contains((string) $activeTemplate['konten_html'], '<script')
+        && !str_contains((string) $activeTemplate['konten_html'], 'onclick='),
+        'Penyimpanan template tidak membuat versi aman yang aktif.'
+    );
     [$status, $operatorQueue] = $operatorRequest('/operator/pengajuan');
     $assert($status === 200 && str_contains($operatorQueue, 'Kode surat') && str_contains($operatorQueue, 'Nama pemohon') && str_contains($operatorQueue, (string) $letterId), 'Antrean surat operator tidak menampilkan data pengajuan.');
     [$status, $operatorDetail] = $operatorRequest('/operator/pengajuan/detail?id=' . $letterId);
@@ -306,7 +328,7 @@ try {
     $documentIds[] = (int) $generatedDocument['id'];
     if (!in_array((int) $generatedDocument['template_id'], $existingTemplateIds, true)) $templateIds[] = (int) $generatedDocument['template_id'];
     [$status, $draftPage] = $operatorRequest('/operator/pengajuan/draft?id=' . $letterId);
-    $assert($status === 200 && str_contains($draftPage, 'Unduh / Cetak PDF') && str_contains($draftPage, 'Budi Santoso') && str_contains($draftPage, 'Wiraswasta manual') && str_contains($draftPage, 'Keperluan uji integrasi') && str_contains($draftPage, 'data-print'), 'Pratinjau cetak draft tidak menampilkan isi field yang dikirim.');
+    $assert($status === 200 && str_contains($draftPage, 'Unduh / Cetak PDF') && str_contains($draftPage, 'Konten konfigurator uji: Budi Santoso') && str_contains($draftPage, 'Bagian aman') && str_contains($draftPage, 'data-print'), 'Draft baru tidak menggunakan isi template yang disesuaikan atau variabel pemohon.');
     [$status, , $headers] = $operatorRequest('/operator/pengajuan/draft?id=' . $letterId, [
         '_csrf' => $csrf($draftPage), 'pengajuan_id' => $letterId,
     ]);
@@ -411,6 +433,7 @@ try {
     foreach ($signatureIds as $id) Database::query('DELETE FROM tanda_tangan_digital WHERE id = :id', ['id' => $id]);
     foreach ($documentIds as $id) Database::query('DELETE FROM dokumen_surat WHERE id = :id', ['id' => $id]);
     foreach ($templateIds as $id) Database::query('DELETE FROM template_surat WHERE id = :id', ['id' => $id]);
+    if ($templateToRestoreId !== null) Database::query('UPDATE template_surat SET aktif = 1 WHERE id = :id', ['id' => $templateToRestoreId]);
     foreach ($letterIds as $id) Database::query('DELETE FROM pengajuan_surat WHERE id = :id', ['id' => $id]);
     foreach ($benefitIds as $id) Database::query('DELETE FROM pendaftaran_bansos WHERE id = :id', ['id' => $id]);
     if ($testProgramId !== null) Database::query('DELETE FROM program_bansos WHERE id = :id', ['id' => $testProgramId]);
