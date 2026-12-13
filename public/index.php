@@ -346,9 +346,26 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
         render_error('Metode tidak didukung', 'Gunakan tautan atau formulir yang tersedia pada halaman.');
         exit;
     }
-    if ($method === 'POST' && in_array($interface['id'], ['A1.7', 'A1.8', 'A2.2', 'A2.3', 'A2.4', 'A2.6'], true)) {
+    if ($method === 'POST' && in_array($interface['id'], ['A1.7', 'A1.8', 'A2.2', 'A2.3', 'A2.4', 'A2.6', 'A3.8'], true)) {
         try {
             $userId = (int) ($user['id'] ?? 0);
+            if ($interface['id'] === 'A3.8') {
+                $typeId = filter_var(Request::input('jenis_surat_id', 0), FILTER_VALIDATE_INT) ?: 0;
+                $title = Request::input('judul', '');
+                $content = Request::input('konten_html', '');
+                if (!is_string($title) || !is_string($content)) {
+                    throw new RuntimeException('Judul dan isi template harus berupa teks.');
+                }
+                $version = App\Services\CitizenRequestService::saveLetterTemplate(
+                    $userId,
+                    $typeId,
+                    $title,
+                    $content
+                );
+                Session::flash('success', 'Template berhasil disimpan sebagai versi aktif ' . $version . '.');
+                header('Location: ' . url('operator/template?jenis_surat_id=' . $typeId));
+                exit;
+            }
             if ($interface['id'] === 'A1.7') {
                 $nama = trim((string) Request::input('nama', ''));
                 $telepon = trim((string) Request::input('telepon', ''));
@@ -495,10 +512,13 @@ if (isset($interfacesByPath[$path]) && !in_array($path, ['/', '/login', '/daftar
         } catch (Throwable $exception) {
             Session::flash('error', $exception instanceof RuntimeException
                 ? $exception->getMessage()
-                : 'Pengajuan belum dapat disimpan. Pastikan migrasi database sudah berhasil, lalu coba lagi.');
+                : ($interface['id'] === 'A3.8'
+                    ? 'Template belum dapat disimpan. Pastikan database tersedia lalu coba lagi.'
+                    : 'Pengajuan belum dapat disimpan. Pastikan migrasi database sudah berhasil, lalu coba lagi.'));
             $suffix = match ($interface['id']) {
                 'A2.4' => '?id=' . (int) (filter_var(Request::input('pengajuan_id', 0), FILTER_VALIDATE_INT) ?: 0),
                 'A2.6' => '?id=' . (int) (filter_var(Request::input('pendaftaran_id', 0), FILTER_VALIDATE_INT) ?: 0),
+                'A3.8' => '?jenis_surat_id=' . (int) (filter_var(Request::input('jenis_surat_id', 0), FILTER_VALIDATE_INT) ?: 0),
                 default => '',
             };
             header('Location: ' . url(ltrim((string) $interface['path'], '/') . $suffix));

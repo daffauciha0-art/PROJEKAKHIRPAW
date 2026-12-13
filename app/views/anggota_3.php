@@ -133,10 +133,53 @@ function operator_letter_types(array $interface): string
 
 function operator_letter_templates(array $interface): string
 {
-    try { $rows = \App\Core\Database::fetchAll('SELECT js.kode, js.nama AS jenis_surat, ts.versi, ts.judul, ts.aktif FROM jenis_surat js LEFT JOIN template_surat ts ON ts.jenis_surat_id = js.id AND ts.aktif = 1 WHERE js.deleted_at IS NULL ORDER BY js.urutan, js.nama'); } catch (\Throwable) { $rows = []; }
-    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">TEMPLATE SISTEM</span><h3>Template per jenis surat</h3></div></div><p class="form-note">Draft dihasilkan dari data pengajuan dan template sistem; operator hanya memeriksa hasilnya.</p><div class="table-scroll"><table class="data-table"><thead><tr><th>Kode</th><th>Jenis surat</th><th>Template aktif</th><th>Versi</th></tr></thead><tbody>';
-    foreach ($rows as $row) $body .= '<tr><td>' . e((string) $row['kode']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) ($row['judul'] ?? 'Dibuat otomatis saat persetujuan')) . '</td><td>' . e((string) ($row['versi'] ?? '—')) . '</td></tr>';
-    return $body . '</tbody></table></div></section>';
+    $error = flash('error');
+    $success = flash('success');
+    $loadError = false;
+    try {
+        $rows = \App\Services\CitizenRequestService::operatorLetterTemplates();
+    } catch (\Throwable) {
+        $rows = [];
+        $loadError = true;
+    }
+
+    $requestedTypeId = filter_var(\App\Core\Request::query('jenis_surat_id', 0), FILTER_VALIDATE_INT) ?: 0;
+    $selected = null;
+    foreach ($rows as $row) {
+        if ((int) $row['id'] === $requestedTypeId) {
+            $selected = $row;
+            break;
+        }
+    }
+    if (!$selected && $rows !== []) {
+        $selected = $rows[0];
+    }
+
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">TEMPLATE SURAT</span><h3>Atur isi surat per jenis</h3></div></div>';
+    if ($error) $body .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+    if ($success) $body .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+    if ($loadError) return $body . '<div class="alert alert--error" role="alert">Daftar template belum dapat dimuat. Pastikan database tersedia lalu muat ulang halaman.</div></section>';
+    $body .= '<p class="form-note">Pilih jenis surat, lalu ubah naskahnya. Perubahan disimpan sebagai versi aktif baru dan digunakan untuk draft berikutnya; dokumen yang sudah dibuat tidak berubah.</p>';
+    if ($rows === []) return $body . '<div class="empty-state"><b>Belum ada jenis surat aktif untuk dikonfigurasi.</b></div></section>';
+
+    $body .= '<form class="table-toolbar" method="get" action="' . e(url('operator/template')) . '"><label class="field"><span>Pilih jenis surat</span><select name="jenis_surat_id" required>';
+    foreach ($rows as $row) {
+        $body .= '<option value="' . (int) $row['id'] . '"' . ((int) $row['id'] === (int) $selected['id'] ? ' selected' : '') . '>' . e((string) $row['kode'] . ' · ' . $row['jenis_surat']) . '</option>';
+    }
+    $body .= '</select></label><button class="button button--secondary" type="submit">Pilih surat</button></form>';
+    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Kode</th><th>Jenis surat</th><th>Template aktif</th><th>Versi</th><th></th></tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $editUrl = url('operator/template?jenis_surat_id=' . (int) $row['id']);
+        $body .= '<tr><td>' . e((string) $row['kode']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) ($row['judul'] ?? 'Belum ada template')) . '</td><td>' . e((string) ($row['versi'] ?? '—')) . '</td><td><a class="text-link" href="' . e($editUrl) . '">Edit isi</a></td></tr>';
+    }
+    $body .= '</tbody></table></div>';
+
+    $starterContent = '<article><h1>{{jenis_surat}}</h1><p>Nomor: {{kode_surat}}</p><p>Nama: {{nama}}</p><p>NIK: {{nik}}</p><p>Alamat: {{alamat}}</p><p>Keperluan: {{keperluan}}</p><p>Demikian surat ini dibuat agar dapat dipergunakan sebagaimana mestinya.</p><div class="signature"><p>Kepala Desa Sukamaju</p><p class="signature-space"></p><b>{{nama_kepala_desa}}</b></div></article>';
+    $templateTitle = (string) ($selected['judul'] ?? ('Template Sistem - ' . $selected['jenis_surat']));
+    $templateContent = (string) ($selected['konten_html'] ?? $starterContent);
+    $body .= '<div class="panel-heading"><div><span class="eyebrow">EDITOR NASKAH</span><h3>' . e((string) $selected['jenis_surat']) . '</h3></div><span class="record-count">' . (!empty($selected['versi']) ? 'Versi ' . (int) $selected['versi'] : 'Template baru') . '</span></div>';
+    $body .= '<form class="interface-form" method="post" action="' . e(url('operator/template')) . '">' . csrf_field() . '<input type="hidden" name="jenis_surat_id" value="' . (int) $selected['id'] . '"><label class="field"><span>Judul template</span><input name="judul" value="' . e($templateTitle) . '" maxlength="180" required></label><label class="field"><span>Isi surat (HTML)</span><textarea name="konten_html" rows="22" maxlength="100000" spellcheck="false" required>' . e($templateContent) . '</textarea></label><p class="form-note">Variabel dinamis yang tersedia: <code>{{jenis_surat}}</code>, <code>{{kode_surat}}</code>, <code>{{nama}}</code>, <code>{{nik}}</code>, <code>{{tempat_lahir}}</code>, <code>{{tanggal_lahir}}</code>, <code>{{jenis_kelamin}}</code>, <code>{{agama}}</code>, <code>{{pekerjaan}}</code>, <code>{{alamat}}</code>, <code>{{keperluan}}</code>, <code>{{nama_kepala_desa}}</code>, serta <code>{{field:nama_field}}</code> untuk data tambahan jenis surat. Elemen HTML naskah yang aman akan dipertahankan.</p><button class="button button--primary" type="submit">Simpan versi aktif</button></form></section>';
+    return $body;
 }
 
 function operator_letter_report(array $interface): string
