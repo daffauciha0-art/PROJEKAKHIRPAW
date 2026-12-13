@@ -1,22 +1,125 @@
 <?php
-// Anggota 1 mengerjakan interface A1.1 sampai A1.10.
-// Renderer ini memilih tampilan publik, autentikasi, dashboard, profil, keamanan, dan bantuan.
+// Renderer interface Anggota 1 (A1.1 - A1.10): beranda publik, autentikasi, profil, keamanan, bantuan, dan syarat ketentuan.
 declare(strict_types=1);
 
-return static function (array $interface, array $catalog, ?array $user): string {
-    $body = match ((string) $interface['id']) {
-        'A1.1' => '<section class="data-panel interface-panel"><span class="eyebrow">PORTAL DESA SUKAMAJU</span><h2>Layanan publik dalam satu portal</h2><p>Temukan layanan administrasi, informasi desa, dan bantuan sosial.</p><div class="interface-links"><a class="interface-link" href="' . e(url('login')) . '"><span class="interface-link__id">Masuk</span><span><b>Masuk ke akun</b><small>Lanjutkan ke layanan sesuai peran Anda.</small></span><span aria-hidden="true">→</span></a><a class="interface-link" href="' . e(url('daftar')) . '"><span class="interface-link__id">Daftar</span><span><b>Buat akun warga</b><small>Registrasi menggunakan data kependudukan.</small></span><span aria-hidden="true">→</span></a></div></section>',
-        'A1.2' => interface_view_form($interface, [['identifier', 'NIK atau email', 'text'], ['password', 'Kata sandi', 'password']], 'Autentikasi berjalan melalui layanan akun portal.'),
-        'A1.3' => interface_view_form($interface, [['nik', 'NIK', 'text'], ['no_kk', 'Nomor Kartu Keluarga', 'text'], ['email', 'Alamat email', 'email'], ['password', 'Kata sandi', 'password']], 'Data registrasi harus cocok dengan master kependudukan.'),
-        'A1.4' => interface_view_form($interface, [['email', 'Alamat email terdaftar', 'email']], 'Tautan pemulihan hanya dikirim ke alamat yang terdaftar.'),
-        'A1.5' => interface_view_form($interface, [['kode', 'Kode OTP 6 digit', 'text']], 'Kode OTP berlaku terbatas dan hanya dapat digunakan satu kali.'),
-        'A1.6' => interface_view_dashboard($interface, $catalog, [['Pengajuan aktif', '0', 'Surat dan bantuan sosial'], ['Menunggu tindakan', '0', 'Pembaruan layanan'], ['Selesai', '0', 'Periode berjalan'], ['Notifikasi', '0', 'Pesan untuk akun']]),
-        'A1.7' => interface_view_form($interface, [['nama', 'Nama lengkap', 'text'], ['telepon', 'Nomor telepon', 'tel'], ['email', 'Alamat email', 'email'], ['alamat', 'Alamat domisili', 'textarea']], 'Informasi profil ditampilkan mengikuti data akun dan kependudukan.'),
-        'A1.8' => interface_view_form($interface, [['password_lama', 'Kata sandi saat ini', 'password'], ['password_baru', 'Kata sandi baru', 'password'], ['password_konfirmasi', 'Ulangi kata sandi baru', 'password']], 'Perubahan kata sandi mengakhiri sesi lain setelah tersimpan.'),
-        'A1.9' => interface_view_detail($interface, 'Panduan dan FAQ layanan warga'),
-        'A1.10' => '<section class="data-panel interface-panel"><span class="eyebrow">INFORMASI PORTAL</span><h2>Syarat penggunaan dan privasi</h2><p>Informasi penggunaan layanan dan pemrosesan data warga ditampilkan di halaman ini.</p></section>',
-        default => throw new RuntimeException('Interface bukan milik Anggota 1.'),
-    };
+use App\Core\Database;
 
+return static function (array $interface, array $catalog, ?array $user): string {
+    $id = (string) ($interface['id'] ?? '');
+    $userId = (int) ($user['id'] ?? 0);
+
+    // A1.6: Dashboard Warga
+    if ($id === 'A1.6') {
+        $aktif = 0;
+        $tindakan = 0;
+        $selesai = 0;
+        $notif = 0;
+        try {
+            $aktif = (int) (Database::fetch(
+                "SELECT COUNT(*) AS c FROM pengajuan_surat WHERE pemohon_user_id = :u AND status NOT IN ('selesai','ditolak','dibatalkan')",
+                ['u' => $userId]
+            )['c'] ?? 0);
+            $tindakan = (int) (Database::fetch(
+                "SELECT COUNT(*) AS c FROM pengajuan_surat WHERE pemohon_user_id = :u AND status IN ('perlu_revisi','dikembalikan')",
+                ['u' => $userId]
+            )['c'] ?? 0);
+            $selesai = (int) (Database::fetch(
+                "SELECT COUNT(*) AS c FROM pengajuan_surat WHERE pemohon_user_id = :u AND status = 'selesai'",
+                ['u' => $userId]
+            )['c'] ?? 0);
+            $notif = (int) (Database::fetch(
+                'SELECT COUNT(*) AS c FROM notifikasi WHERE user_id = :u AND dibaca_at IS NULL',
+                ['u' => $userId]
+            )['c'] ?? 0);
+        } catch (Throwable) {
+        }
+
+        $body = interface_view_dashboard($interface, $catalog, [
+            ['Pengajuan aktif', (string) $aktif, 'Surat dan bantuan sosial'],
+            ['Menunggu tindakan', (string) $tindakan, 'Pembaruan layanan'],
+            ['Selesai', (string) $selesai, 'Periode berjalan'],
+            ['Notifikasi', (string) $notif, 'Pesan untuk akun'],
+        ]);
+        return interface_view_page($interface, $catalog, $user, $body);
+    }
+
+    // A1.7: Profil Akun
+    if ($id === 'A1.7') {
+        $nik = (string) ($user['nik'] ?? '');
+        $nama = (string) ($user['nama'] ?? '');
+        $email = (string) ($user['email'] ?? '');
+        $telepon = (string) ($user['telepon'] ?? '');
+        $alamat = (string) ($user['alamat'] ?? '');
+
+        try {
+            $row = Database::fetch(
+                'SELECT u.nik, u.nama, u.email, u.telepon FROM users u WHERE u.id = :id AND u.deleted_at IS NULL LIMIT 1',
+                ['id' => $userId]
+            );
+            if ($row) {
+                $nik = (string) ($row['nik'] ?? $nik);
+                $nama = (string) ($row['nama'] ?? $nama);
+                $email = (string) ($row['email'] ?? $email);
+                $telepon = (string) ($row['telepon'] ?? $telepon);
+            }
+            $savedTel = Database::fetch('SELECT nilai FROM pengaturan_sistem WHERE kunci = :k LIMIT 1', ['k' => 'profil.user.' . $userId . '.telepon']);
+            if ($savedTel && (string) $savedTel['nilai'] !== '') {
+                $telepon = (string) $savedTel['nilai'];
+            }
+            $savedAlamat = Database::fetch('SELECT nilai FROM pengaturan_sistem WHERE kunci = :k LIMIT 1', ['k' => 'profil.user.' . $userId . '.alamat']);
+            if ($savedAlamat) {
+                $alamat = (string) $savedAlamat['nilai'];
+            }
+        } catch (Throwable) {
+        }
+
+        $fields = [
+            ['nik_display', 'NIK (16 digit)', 'text', [], false, $nik, 'Nomor Induk Kependudukan'],
+            ['nama', 'Nama lengkap', 'text', [], true, $nama, 'Masukkan nama lengkap'],
+            ['email', 'Alamat email', 'email', [], true, $email, 'nama@email.com'],
+            ['telepon', 'Nomor telepon', 'tel', [], false, $telepon, '08xxxxxxxxxx'],
+            ['alamat', 'Alamat domisili', 'textarea', [], false, $alamat, 'Masukkan alamat lengkap tempat tinggal'],
+        ];
+
+        $body = interface_view_form(
+            $interface,
+            $fields,
+            'Pastikan alamat email dan nomor telepon aktif untuk menerima pemberitahuan layanan.',
+            'Simpan perubahan profil'
+        );
+        return interface_view_page($interface, $catalog, $user, $body);
+    }
+
+    // A1.8: Keamanan Akun (Ubah Kata Sandi)
+    if ($id === 'A1.8') {
+        $currentPlainPassword = '';
+        try {
+            $savedPass = Database::fetch(
+                'SELECT nilai FROM pengaturan_sistem WHERE kunci = :k LIMIT 1',
+                ['k' => 'profil.user.' . $userId . '.plain_password']
+            );
+            if ($savedPass && (string) $savedPass['nilai'] !== '') {
+                $currentPlainPassword = (string) $savedPass['nilai'];
+            }
+        } catch (Throwable) {
+        }
+
+        $fields = [
+            ['password_lama', 'Kata sandi saat ini', 'password', [], true, $currentPlainPassword, 'Masukkan kata sandi saat ini'],
+            ['password_baru', 'Kata sandi baru', 'password', [], true, '', 'Minimal 10 karakter (huruf besar, huruf kecil, dan angka)'],
+            ['password_konfirmasi', 'Ulangi kata sandi baru', 'password', [], true, '', 'Ketik ulang kata sandi baru'],
+        ];
+
+        $body = interface_view_form(
+            $interface,
+            $fields,
+            'Perubahan kata sandi mengakhiri sesi lain setelah tersimpan.',
+            'Simpan kata sandi baru'
+        );
+        return interface_view_page($interface, $catalog, $user, $body);
+    }
+
+    // Fallback untuk halaman informasi/detail lainnya di modul A1
+    $body = interface_view_detail($interface, 'Informasi layanan tersedia pada halaman ini.');
     return interface_view_page($interface, $catalog, $user, $body);
 };

@@ -1,87 +1,55 @@
-'use strict';
+// Interaksi antarmuka Sukamaju Digital: menu seluler, notifikasi, formulir dinamis, dan toggle kata sandi.
+document.addEventListener('DOMContentLoaded', function () {
+  // 1. Toggle menu sidebar pada tampilan seluler (mobile)
+  const menuToggle = document.querySelector('.menu-toggle');
+  const workspace = document.querySelector('.workspace');
 
-// Anggota 1 (A1.1-A1.10) dan seluruh modul workspace:
-// JavaScript vanilla ini menangani perilaku menu responsif serta navigasi sidebar tanpa inline script.
-document.addEventListener('DOMContentLoaded', () => {
-    document.querySelectorAll('[data-print]').forEach((button) => {
-        button.addEventListener('click', () => window.print());
+  if (menuToggle && workspace) {
+    menuToggle.addEventListener('click', function () {
+      const isOpen = workspace.classList.toggle('is-menu-open');
+      menuToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
     });
 
-    document.querySelectorAll('[data-letter-type-select]').forEach((select) => {
-        const form = select.closest('[data-letter-application-form]');
-        const groups = form?.querySelectorAll('[data-letter-requirements], [data-letter-fields]') ?? [];
-        const updateRequirements = () => {
-            groups.forEach((group) => {
-                group.disabled = (group.dataset.letterRequirements ?? group.dataset.letterFields) !== select.value;
-            });
-        };
-        select.addEventListener('change', updateRequirements);
-        updateRequirements();
+    workspace.addEventListener('click', function (event) {
+      if (
+        workspace.classList.contains('is-menu-open') &&
+        !event.target.closest('.workspace-sidebar') &&
+        !event.target.closest('.menu-toggle')
+      ) {
+        workspace.classList.remove('is-menu-open');
+        menuToggle.setAttribute('aria-expanded', 'false');
+      }
     });
+  }
 
-    document.querySelectorAll('[data-resident-select]').forEach((select) => {
-        const form = select.closest('[data-letter-application-form]');
-        const identityFields = form?.querySelectorAll('[data-resident-value]') ?? [];
-        const updateResident = () => {
-            const option = select.selectedOptions[0];
-            identityFields.forEach((field) => {
-                const key = field.dataset.residentValue;
-                const dataKey = key.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-                const value = option?.dataset[dataKey] ?? '';
-                field.value = key === 'jenis-kelamin'
-                    ? ({ L: 'Laki-laki', P: 'Perempuan' }[value] ?? value)
-                    : value;
-            });
-        };
-        select.addEventListener('change', updateResident);
-        updateResident();
-    });
+  // 2. Auto-sembunyikan alert/notifikasi setelah beberapa detik
+  const alerts = document.querySelectorAll('.alert[role="status"]');
+  alerts.forEach(function (alertEl) {
+    setTimeout(function () {
+      alertEl.style.transition = 'opacity 0.4s ease';
+      alertEl.style.opacity = '0';
+      setTimeout(function () {
+        alertEl.remove();
+      }, 420);
+    }, 5000);
+  });
+});
 
-    const workspace = document.querySelector('.workspace');
-    const menuToggle = document.querySelector('.menu-toggle');
+// 3. Toggle tombol Lihat / Sembunyikan pada seluruh kolom input kata sandi
+document.addEventListener('click', function (event) {
+  const toggleBtn = event.target.closest('.password-toggle');
+  if (!toggleBtn) return;
 
-    if (workspace && menuToggle) {
-        menuToggle.addEventListener('click', () => {
-            const isOpen = workspace.classList.toggle('is-menu-open');
-            menuToggle.setAttribute('aria-expanded', String(isOpen));
-        });
+  const wrapper = toggleBtn.closest('.password-field-wrap');
+  const input = wrapper ? wrapper.querySelector('input') : null;
+  if (!input) return;
 
-        workspace.addEventListener('click', (event) => {
-            if (event.target === workspace) {
-                workspace.classList.remove('is-menu-open');
-                menuToggle.setAttribute('aria-expanded', 'false');
-            }
-        });
-
-        document.addEventListener('keydown', (event) => {
-            if (event.key === 'Escape' && workspace.classList.contains('is-menu-open')) {
-                workspace.classList.remove('is-menu-open');
-                menuToggle.setAttribute('aria-expanded', 'false');
-                menuToggle.focus();
-            }
-        });
-    }
-
-    document.querySelectorAll('[data-menu]').forEach((link) => {
-        link.addEventListener('click', (event) => {
-            event.preventDefault();
-            const label = link.dataset.menu;
-            const heading = document.querySelector('.workspace-topline h1');
-            const activeCrumb = document.querySelector('.workspace-topline .eyebrow');
-            const sectionTitle = document.querySelector('.panel-heading h3');
-            if (heading && label) heading.textContent = label;
-            if (sectionTitle && label) sectionTitle.textContent = label;
-            document.querySelectorAll('.workspace-nav__item').forEach((item) => {
-                item.classList.toggle('is-active', item.dataset.menu === label);
-            });
-            if (activeCrumb && label) {
-                const prefix = activeCrumb.textContent.split('/')[0].trim();
-                activeCrumb.textContent = `${prefix} / ${label.toUpperCase()}`;
-            }
-            workspace?.classList.remove('is-menu-open');
-            menuToggle?.setAttribute('aria-expanded', 'false');
-            if (heading) heading.setAttribute('tabindex', '-1');
-            heading?.focus();
-        });
-    });
+  const isVisible = input.type === 'text';
+  input.type = isVisible ? 'password' : 'text';
+  toggleBtn.textContent = isVisible ? 'Lihat' : 'Sembunyikan';
+  toggleBtn.setAttribute('data-visible', isVisible ? '0' : '1');
+  toggleBtn.setAttribute(
+    'aria-label',
+    isVisible ? 'Tampilkan kata sandi' : 'Sembunyikan kata sandi'
+  );
 });

@@ -22,26 +22,14 @@ function interface_rows(string $interfaceId, string $query): array
                 ['q_empty' => $query, 'empty_value' => '', 'q_tiket' => $search, 'q_program' => $search, 'q_nama' => $search, 'q_kk' => $search]
             );
         }
-        if ($interfaceId === 'A4.3') {
-            return Database::fetchAll(
-                "SELECT p.id, p.nomor_tiket AS tiket, pr.nama AS program, u.nama AS nama_pemohon, p.status, DATE_FORMAT(COALESCE(p.diajukan_at, p.created_at), '%Y-%m-%d %H:%i') AS diajukan_at, (SELECT COUNT(*) FROM berkas_bansos b WHERE b.pendaftaran_id = p.id) AS jumlah_berkas FROM pendaftaran_bansos p JOIN program_bansos pr ON pr.id = p.program_id JOIN users u ON u.id = p.pemohon_user_id WHERE p.status IN ('diajukan','verifikasi_berkas','perlu_revisi') AND (:q_empty = :empty_value OR p.nomor_tiket LIKE :q_tiket OR pr.nama LIKE :q_program OR u.nama LIKE :q_nama) ORDER BY FIELD(p.status, 'diajukan', 'verifikasi_berkas', 'perlu_revisi'), p.diajukan_at ASC, p.id ASC LIMIT 100",
-                ['q_empty' => $query, 'empty_value' => '', 'q_tiket' => $search, 'q_program' => $search, 'q_nama' => $search]
-            );
-        }
         if ($interfaceId === 'A6.5') {
-            return Database::fetchAll("SELECT u.id, u.nama, u.email, u.status, r.kode AS kode_peran, r.nama AS peran, DATE_FORMAT(u.created_at, '%Y-%m-%d %H:%i') AS dibuat FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND (:q1 = :empty1 OR u.nama LIKE :q2 OR u.email LIKE :q3 OR r.nama LIKE :q4) ORDER BY u.created_at DESC LIMIT 100", ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search, 'q4' => $search]);
-        }
-        if ($interfaceId === 'A6.6') {
-            return Database::fetchAll('SELECT r.kode AS role, r.nama AS nama_role, COUNT(rp.permission_id) AS jumlah_permission FROM roles r LEFT JOIN role_permissions rp ON rp.role_id = r.id GROUP BY r.id, r.kode, r.nama ORDER BY r.nama');
+            return Database::fetchAll('SELECT u.id, u.nama, u.email, u.status, r.nama AS peran, u.created_at FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND (:q1 = :empty1 OR u.nama LIKE :q2 OR u.email LIKE :q3) ORDER BY u.created_at DESC LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
         }
         if ($interfaceId === 'A6.8') {
             return Database::fetchAll('SELECT id, aksi, entitas, entitas_id, deskripsi, ip, created_at FROM audit_log WHERE (:q1 = :empty1 OR aksi LIKE :q2 OR deskripsi LIKE :q3) ORDER BY created_at DESC LIMIT 50', ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
         }
         if ($interfaceId === 'A6.7') {
-            return Database::fetchAll("SELECT w.id, w.tingkat, w.kode, w.nama, COALESCE(w.kepala_nama, '-') AS kepala, COALESCE(induk.nama, '-') AS induk FROM wilayah w LEFT JOIN wilayah induk ON induk.id = w.induk_id WHERE w.deleted_at IS NULL AND (:q1 = :empty1 OR w.kode LIKE :q2 OR w.nama LIKE :q3) ORDER BY FIELD(w.tingkat,'dusun','rw','rt'), w.nama LIMIT 100", ['q1' => $query, 'empty1' => '', 'q2' => $search, 'q3' => $search]);
-        }
-        if ($interfaceId === 'A6.10') {
-            return Database::fetchAll("SELECT b.id,b.nama_file,b.jenis,b.status,ROUND(b.ukuran_bytes/1024,1) AS ukuran_kb,COALESCE(u.nama,'Sistem') AS dibuat_oleh,b.created_at FROM backup_log b LEFT JOIN users u ON u.id=b.dibuat_oleh ORDER BY b.created_at DESC,b.id DESC LIMIT 100");
+            return Database::fetchAll('SELECT id, tingkat, kode, nama, kepala_nama FROM wilayah WHERE deleted_at IS NULL ORDER BY tingkat, nama LIMIT 100');
         }
     } catch (Throwable) {
         return [];
@@ -71,19 +59,58 @@ function interface_view_page(array $interface, array $catalog, ?array $user, str
     $module = (string) $interface['module'];
     $role = (string) ($user['role_kode'] ?? 'publik');
     $profile = interface_role_profile($role);
+
+    $navNumber = 1;
     $nav = '';
+    $renderedIds = [];
+
+    // Item yang dikecualikan dari sidebar ruang kerja:
+    // A1.1 (Homepage), A1.2 (Login Warga), A1.3 (Registrasi Warga), A1.4 (Lupa/Reset Password),
+    // A1.5 (Verifikasi OTP), A1.9 (Pusat Bantuan), A1.10 (Syarat & Kebijakan Privasi)
+    $excludedIds = ['A1.1', 'A1.2', 'A1.3', 'A1.4', 'A1.5', 'A1.9', 'A1.10'];
+
+    // 1. Tampilkan seluruh menu utama berdasarkan role pengguna
     foreach ($catalog as $item) {
-        if (in_array($item['id'] ?? '', ['A2.8', 'A2.9', 'A4.4', 'A4.5'], true)) continue;
-        if (($item['module'] ?? '') === $module && ($item['role'] ?? null) !== null && ($item['role'] ?? null) !== 'any') {
-            $nav .= '<a class="workspace-nav__item' . (($item['id'] ?? '') === $id ? ' is-active' : '') . '" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="nav-glyph">' . e(substr((string) $item['id'], -1)) . '</span><span>' . e((string) $item['title']) . '</span></a>';
+        $itemId = (string) ($item['id'] ?? '');
+        if (
+            ($item['role'] ?? null) === $role
+            && !in_array($itemId, $excludedIds, true)
+        ) {
+            $renderedIds[] = $itemId;
+            $nav .= '<a class="workspace-nav__item' . ($itemId === $id ? ' is-active' : '') . '" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="nav-glyph">' . $navNumber . '</span><span>' . e((string) $item['title']) . '</span></a>';
+            $navNumber++;
         }
     }
+
+    // 2. Tambahkan sisa item akun di sidebar (Profil Akun, Keamanan Akun)
+    $prefix = match ($role) {
+        'warga' => 'A1',
+        'operator_surat' => 'A3',
+        'pengelola_bansos' => 'A4',
+        'kepala_desa' => 'A5',
+        'super_admin' => 'A6',
+        default => substr($id, 0, 2),
+    };
+
+    foreach ($catalog as $itemId => $item) {
+        $itemIdStr = (string) $itemId;
+        if (
+            substr($itemIdStr, 0, 2) === $prefix
+            && ($item['kind'] ?? '') !== 'dashboard'
+            && !in_array($itemIdStr, $excludedIds, true)
+            && !in_array($itemIdStr, $renderedIds, true)
+        ) {
+            $nav .= '<a class="workspace-nav__item' . ($itemIdStr === $id ? ' is-active' : '') . '" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="nav-glyph">' . $navNumber . '</span><span>' . e((string) $item['title']) . '</span></a>';
+            $navNumber++;
+        }
+    }
+
     $content = '<header class="workspace-topline"><div><span class="eyebrow">DESA SUKAMAJU <span class="crumb-separator">/</span> ' . e(strtoupper($module)) . ' <span class="crumb-separator">/</span> ' . e($id) . '</span><h1>' . e((string) $interface['title']) . '</h1><p>' . e((string) $interface['description']) . '</p></div><div class="topline-actions"><span class="user-avatar">' . e(strtoupper(substr((string) ($user['nama'] ?? 'S'), 0, 1))) . '</span><span class="user-name">' . e((string) ($user['nama'] ?? 'Pengunjung')) . '<small>' . e($profile['authority']) . '</small></span><span class="role-chip">' . e(strtoupper($profile['class'])) . '</span></div></header>';
     $content .= '<div class="interface-notice"><span aria-hidden="true">i</span><span>' . e((string) ($interface['notice'] ?? 'Data yang tampil mengikuti akses akun dan ketersediaan transaksi pada modul ini.')) . '</span></div>' . $body;
     if (!$user) {
         return '<div class="public-main interface-public"><a class="back-link" href="' . e(url()) . '">← Kembali ke beranda</a>' . $content . '</div>';
     }
-    return '<div class="workspace role--' . e($profile['class']) . '"><aside class="workspace-sidebar"><a class="brand brand--sidebar" href="' . e(url()) . '"><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><span><b>SUKAMAJU</b><small>' . e(strtoupper($profile['class'])) . ' PORTAL</small></span></a><section class="authority-card"><span class="authority-card__mark">' . e(strtoupper(substr($profile['class'], 0, 1))) . '</span><span class="authority-card__copy"><b>' . e($profile['authority']) . '</b><small>' . e($profile['scope']) . '</small></span></section><div class="sidebar-caption">' . e($profile['nav']) . '</div><nav class="workspace-nav">' . $nav . '</nav><div class="sidebar-bottom"><a class="workspace-nav__item" href="' . e(url('bantuan')) . '">Pusat bantuan</a><form method="post" action="' . e(url('logout')) . '">' . csrf_field() . '<button class="logout-button" type="submit">↪ Keluar dari akun</button></form><div class="sidebar-version">Portal Desa Sukamaju <span>v1.0</span></div></div></aside><main class="workspace-main"><header class="mobile-topbar"><button type="button" class="menu-toggle" aria-expanded="false" aria-label="Buka menu">☰</button><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><b>SUKAMAJU</b><span class="mobile-role">' . e(strtoupper($profile['class'])) . '</span></header><div class="workspace-content">' . $content . '</div></main></div>';
+    return '<div class="workspace role--' . e($profile['class']) . '"><aside class="workspace-sidebar"><a class="brand brand--sidebar" href="' . e(url()) . '"><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><span><b>SUKAMAJU</b><small>' . e(strtoupper($profile['class'])) . ' PORTAL</small></span></a><section class="authority-card"><span class="authority-card__mark">' . e(strtoupper(substr($profile['class'], 0, 1))) . '</span><span class="authority-card__copy"><b>' . e($profile['authority']) . '</b><small>' . e($profile['scope']) . '</small></span></section><div class="sidebar-caption">' . e($profile['nav']) . '</div><nav class="workspace-nav">' . $nav . '</nav><div class="sidebar-bottom"><form method="post" action="' . e(url('logout')) . '">' . csrf_field() . '<button class="logout-button" type="submit">↪ Keluar dari akun</button></form><div class="sidebar-version">Portal Desa Sukamaju <span>v1.0</span></div></div></aside><main class="workspace-main"><header class="mobile-topbar"><button type="button" class="menu-toggle" aria-expanded="false" aria-label="Buka menu">☰</button><img class="brand__logo" src="' . e(url('img/logo.svg')) . '" alt=""><b>SUKAMAJU</b><span class="mobile-role">' . e(strtoupper($profile['class'])) . '</span></header><div class="workspace-content">' . $content . '</div></main></div>';
 }
 
 function interface_view_dashboard(array $interface, array $catalog, array $metrics): string
@@ -102,19 +129,16 @@ function interface_view_dashboard(array $interface, array $catalog, array $metri
     foreach ($metrics as $index => [$label, $value, $hint]) {
         $body .= '<article class="metric-card' . ($index === 0 ? ' metric-card--role' : '') . '"><div class="metric-card__head">' . e($label) . '</div><strong>' . e($value) . '</strong><small>' . e($hint) . '</small></article>';
     }
-    $body .= '</div><section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">MODUL</span><h3>Akses kerja</h3></div></div><div class="interface-links">';
-    foreach ($catalog as $id => $item) {
-        if (substr((string) $id, 0, 2) === substr((string) $interface['id'], 0, 2) && ($item['kind'] ?? '') !== 'dashboard') {
-            $body .= '<a class="interface-link" href="' . e(url(ltrim((string) $item['path'], '/'))) . '"><span class="interface-link__id">' . e((string) $id) . '</span><span><b>' . e((string) $item['title']) . '</b><small>' . e((string) $item['description']) . '</small></span><span aria-hidden="true">→</span></a>';
-        }
-    }
-    return $body . '</div></section>';
+    return $body . '</div>';
 }
 
 function interface_view_table(array $interface, array $rows, string $query = '', string $emptyMessage = 'Belum ada data untuk ditampilkan'): string
 {
     $path = (string) $interface['path'];
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DATA MODUL</span><h3>' . e((string) $interface['title']) . '</h3></div><span class="record-count">' . count($rows) . ' baris</span></div><form class="table-toolbar" method="get" action="' . e(url(ltrim($path, '/'))) . '"><label class="field"><span class="sr-only">Cari data</span><input name="q" value="' . e($query) . '" placeholder="Cari data"></label><button class="button button--secondary" type="submit">Cari</button>';
+    if (($interface['id'] ?? '') === 'A6.2') {
+        $body .= '<a class="button button--primary" href="' . e(url('admin/penduduk/buat')) . '">Tambah penduduk</a>';
+    }
     $body .= '</form>';
     if ($rows === []) {
         return $body . '<div class="empty-state"><span class="empty-state__icon">⌕</span><b>' . e($emptyMessage) . '</b><p>Data akan muncul setelah transaksi tercatat atau filter diubah.</p></div></section>';
@@ -124,7 +148,6 @@ function interface_view_table(array $interface, array $rows, string $query = '',
     foreach ($columns as $column) {
         $body .= '<th>' . e(str_replace('_', ' ', ucfirst((string) $column))) . '</th>';
     }
-    if (($interface['id'] ?? '') === 'A4.2') $body .= '<th>Aksi</th>';
     $body .= '</tr></thead><tbody>';
     foreach ($rows as $row) {
         $body .= '<tr>';
@@ -134,9 +157,6 @@ function interface_view_table(array $interface, array $rows, string $query = '',
                 $value = substr($value, 0, 4) . '********' . substr($value, -4);
             }
             $body .= '<td>' . e($value) . '</td>';
-        }
-        if (($interface['id'] ?? '') === 'A4.2') {
-            $body .= '<td><a class="text-link" href="' . e(url('pengelola/pendaftar/verifikasi?id=' . (int) ($row['id'] ?? 0))) . '">Periksa</a></td>';
         }
         $body .= '</tr>';
     }
@@ -155,9 +175,11 @@ function interface_view_form(array $interface, array $fields, string $note, stri
     foreach ($fields as $field) {
         [$name, $label, $type] = $field;
         $required = !empty($field[4]) ? ' required' : '';
+        $defaultValue = isset($field[5]) ? (string) $field[5] : '';
+        $placeholder = isset($field[6]) && (string) $field[6] !== '' ? ' placeholder="' . e((string) $field[6]) . '"' : '';
         $body .= '<label class="field"><span>' . e($label) . '</span>';
         if ($type === 'textarea') {
-            $body .= '<textarea name="' . e($name) . '" rows="4"' . $required . '></textarea>';
+            $body .= '<textarea name="' . e($name) . '" rows="4"' . $placeholder . $required . '>' . e($defaultValue) . '</textarea>';
         } elseif ($type === 'select') {
             $body .= '<select name="' . e($name) . '"' . $required . '><option value="">Pilih opsi</option>';
             foreach (($field[3] ?? []) as $option) {
@@ -171,8 +193,12 @@ function interface_view_form(array $interface, array $fields, string $note, stri
                 $body .= '<option value="' . e($value) . '">' . e($optionLabel) . '</option>';
             }
             $body .= '</select>';
+        } elseif ($type === 'password') {
+            $valAttr = $defaultValue !== '' ? ' value="' . e($defaultValue) . '"' : '';
+            $body .= '<div class="password-field-wrap"><input type="password" name="' . e($name) . '"' . $valAttr . $placeholder . $required . '><button type="button" class="password-toggle" aria-label="Tampilkan kata sandi" data-visible="0">Lihat</button></div>';
         } else {
-            $body .= '<input type="' . e($type) . '" name="' . e($name) . '"' . ($type === 'file' ? ' accept="image/jpeg,image/png,application/pdf"' : '') . $required . '>';
+            $valAttr = $defaultValue !== '' ? ' value="' . e($defaultValue) . '"' : '';
+            $body .= '<input type="' . e($type) . '" name="' . e($name) . '"' . ($type === 'file' ? ' accept="image/jpeg,image/png,application/pdf"' : '') . $valAttr . $placeholder . $required . '>';
         }
         $body .= '</label>';
     }
