@@ -41,8 +41,29 @@ final class Database
     // Anggota 6: menyiapkan dan menjalankan kueri SQL dengan parameter terikat.
     public static function query(string $sql, array $params = []): PDOStatement
     {
+        $bindings = [];
+
+        // PDO native MySQL tidak mendukung penggunaan nama placeholder yang sama
+        // lebih dari sekali (misalnya :q pada beberapa klausa LIKE).
+        // Beri nama unik pada kemunculan berikutnya agar kueri tetap aman.
+        $occurrences = [];
+        $sql = preg_replace_callback('/:([A-Za-z_][A-Za-z0-9_]*)/', static function (array $match) use (&$occurrences, &$bindings, $params): string {
+            $name = $match[1];
+            $occurrences[$name] = ($occurrences[$name] ?? 0) + 1;
+            $occurrence = $occurrences[$name];
+
+            $uniqueName = $occurrence === 1 ? $name : $name . '__' . $occurrence;
+            if (array_key_exists($name, $params)) {
+                $bindings[$uniqueName] = $params[$name];
+            } elseif (array_key_exists(':' . $name, $params)) {
+                $bindings[$uniqueName] = $params[':' . $name];
+            }
+
+            return ':' . $uniqueName;
+        }, $sql) ?? $sql;
+
         $statement = self::connection()->prepare($sql);
-        $statement->execute($params);
+        $statement->execute($bindings);
         return $statement;
     }
 
