@@ -133,10 +133,165 @@ function operator_letter_types(array $interface): string
 
 function operator_letter_templates(array $interface): string
 {
-    try { $rows = \App\Core\Database::fetchAll('SELECT js.kode, js.nama AS jenis_surat, ts.versi, ts.judul, ts.aktif FROM jenis_surat js LEFT JOIN template_surat ts ON ts.jenis_surat_id = js.id AND ts.aktif = 1 WHERE js.deleted_at IS NULL ORDER BY js.urutan, js.nama'); } catch (\Throwable) { $rows = []; }
-    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">TEMPLATE SISTEM</span><h3>Template per jenis surat</h3></div></div><p class="form-note">Draft dihasilkan dari data pengajuan dan template sistem; operator hanya memeriksa hasilnya.</p><div class="table-scroll"><table class="data-table"><thead><tr><th>Kode</th><th>Jenis surat</th><th>Template aktif</th><th>Versi</th></tr></thead><tbody>';
-    foreach ($rows as $row) $body .= '<tr><td>' . e((string) $row['kode']) . '</td><td>' . e((string) $row['jenis_surat']) . '</td><td>' . e((string) ($row['judul'] ?? 'Dibuat otomatis saat persetujuan')) . '</td><td>' . e((string) ($row['versi'] ?? '—')) . '</td></tr>';
+    $error = flash('error');
+    $success = flash('success');
+    $editKode = strtoupper(trim((string) \App\Core\Request::query('edit', '')));
+
+    try {
+        $rows = \App\Core\Database::fetchAll(
+            'SELECT js.id AS jenis_surat_id, js.kode, js.nama AS jenis_surat, js.skema_form,
+                    ts.id AS template_id, ts.versi, ts.judul, ts.konten_html, ts.aktif
+             FROM jenis_surat js
+             LEFT JOIN template_surat ts ON ts.jenis_surat_id = js.id AND ts.aktif = 1
+             WHERE js.deleted_at IS NULL
+             ORDER BY js.urutan, js.nama'
+        );
+    } catch (\Throwable) {
+        $rows = [];
+    }
+
+    $selected = null;
+    if ($editKode !== '') {
+        foreach ($rows as $row) {
+            if (strtoupper((string) $row['kode']) === $editKode) {
+                $selected = $row;
+                break;
+            }
+        }
+    }
+
+    // Jika sedang mengubah isi template, sembunyikan tabel daftar dan tampilkan editor saja.
+    if ($selected !== null) {
+        $nextVersi = ((int) ($selected['versi'] ?? 0)) + 1;
+        $judulDefault = (string) ($selected['judul'] ?? $selected['jenis_surat']);
+        $kontenDefault = (string) ($selected['konten_html'] ?? '');
+
+        $fieldHints = [];
+        $schema = json_decode((string) ($selected['skema_form'] ?? ''), true);
+        if (is_array($schema) && isset($schema['fields']) && is_array($schema['fields'])) {
+            foreach ($schema['fields'] as $field) {
+                if (is_array($field) && !empty($field['name'])) {
+                    $fieldHints[] = '{{field:' . (string) $field['name'] . '}}';
+                }
+            }
+        }
+        $hintText = '{{kode_surat}}, {{nama}}, {{nik}}, {{alamat}}, {{keperluan}}'
+            . ($fieldHints !== [] ? ', ' . implode(', ', $fieldHints) : '');
+
+        $editor = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">EDITOR TEMPLATE · VERSI BARU: V' . $nextVersi . '</span><h3>' . e((string) $selected['kode']) . ' — ' . e((string) $selected['jenis_surat']) . '</h3></div><a class="text-link" href="' . e(url('operator/template')) . '">Kembali ke daftar</a></div>';
+        if ($error) $editor .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+        if ($success) $editor .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+        $editor .= '<form class="interface-form" method="post" action="' . e(url('operator/template')) . '">'
+            . csrf_field()
+            . '<input type="hidden" name="aksi" value="simpan_template">'
+            . '<input type="hidden" name="jenis_surat_id" value="' . (int) $selected['jenis_surat_id'] . '">'
+            . '<input type="hidden" name="kode_jenis" value="' . e((string) $selected['kode']) . '">'
+            . '<label class="field"><span>Judul template</span><input name="judul" value="' . e($judulDefault) . '" maxlength="150" required></label>'
+            . '<label class="field"><span>Isi template surat (HTML)</span><textarea name="konten_html" rows="10" required>' . e($kontenDefault) . '</textarea></label>'
+            . '<p class="form-note">Placeholder tersedia: <code>' . e($hintText) . '</code>. Menyimpan akan membuat versi ' . $nextVersi . ' tanpa mengubah surat yang sudah diajukan sebelumnya.</p>'
+            . '<div class="panel-actions"><button class="button button--primary" type="submit">Simpan sebagai versi ' . $nextVersi . '</button> <a class="button button--secondary" href="' . e(url('operator/template')) . '">Batal</a></div>'
+            . '</form></section>';
+
+        return $editor;
+    }
+
+    $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">TEMPLATE SISTEM</span><h3>Template per jenis surat</h3></div></div>';
+    if ($error) $body .= '<div class="alert alert--error" role="alert">' . e($error) . '</div>';
+    if ($success) $body .= '<div class="alert alert--success" role="status">' . e($success) . '</div>';
+    $body .= '<p class="form-note">Perubahan isi template disimpan sebagai versi baru untuk pengajuan setelahnya. Surat yang sudah diajukan sebelumnya tidak ikut berubah.</p>';
+
+    if ($rows === []) {
+        return $body . '<div class="empty-state"><b>Jenis surat belum tersedia.</b></div></section>';
+    }
+
+    $body .= '<div class="table-scroll"><table class="data-table"><thead><tr><th>Kode</th><th>Jenis surat</th><th>Template aktif</th><th>Versi</th><th>Aksi</th></tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $body .= '<tr>'
+            . '<td>' . e((string) $row['kode']) . '</td>'
+            . '<td>' . e((string) $row['jenis_surat']) . '</td>'
+            . '<td>' . e((string) ($row['judul'] ?? $row['jenis_surat'])) . '</td>'
+            . '<td>' . e((string) ($row['versi'] ?? '—')) . '</td>'
+            . '<td><a class="text-link" href="' . e(url('operator/template?edit=' . urlencode((string) $row['kode']))) . '">Ubah isi</a></td>'
+            . '</tr>';
+    }
     return $body . '</tbody></table></div></section>';
+}
+
+/**
+ * Menyimpan perubahan template sebagai versi baru tanpa menimpa versi lama maupun surat yang sudah diajukan.
+ * Panggil fungsi ini saat menerima POST pada rute /operator/template.
+ */
+function operator_save_template_version(): void
+{
+    $jenisSuratId = filter_var($_POST['jenis_surat_id'] ?? 0, FILTER_VALIDATE_INT) ?: 0;
+    $kodeJenis = strtoupper(trim((string) ($_POST['kode_jenis'] ?? '')));
+    $judul = trim((string) ($_POST['judul'] ?? ''));
+    $kontenHtml = trim((string) ($_POST['konten_html'] ?? ''));
+
+    if ($jenisSuratId < 1 || $judul === '' || $kontenHtml === '') {
+        flash('error', 'Judul dan isi template wajib diisi.');
+        redirect(url('operator/template' . ($kodeJenis !== '' ? '?edit=' . urlencode($kodeJenis) : '')));
+    }
+
+    \App\Core\Database::transaction(static function () use ($jenisSuratId, $judul, $kontenHtml): void {
+        $maxRow = \App\Core\Database::fetch(
+            'SELECT COALESCE(MAX(versi), 0) AS max_versi FROM template_surat WHERE jenis_surat_id = :jenis_id FOR UPDATE',
+            ['jenis_id' => $jenisSuratId]
+        );
+        $nextVersi = ((int) ($maxRow['max_versi'] ?? 0)) + 1;
+
+        \App\Core\Database::query(
+            'UPDATE template_surat SET aktif = 0 WHERE jenis_surat_id = :jenis_id AND aktif = 1',
+            ['jenis_id' => $jenisSuratId]
+        );
+
+        \App\Core\Database::query(
+            'INSERT INTO template_surat (jenis_surat_id, versi, judul, konten_html, aktif)
+             VALUES (:jenis_id, :versi, :judul, :konten_html, 1)',
+            [
+                'jenis_id' => $jenisSuratId,
+                'versi' => $nextVersi,
+                'judul' => $judul,
+                'konten_html' => $kontenHtml,
+            ]
+        );
+    });
+
+    flash('success', 'Template versi baru berhasil disimpan. Surat yang sudah diajukan sebelumnya tidak berubah.');
+    redirect(url('operator/template' . ($kodeJenis !== '' ? '?edit=' . urlencode($kodeJenis) : '')));
+}
+
+/**
+ * Menentukan template yang berlaku untuk satu baris pengajuan surat:
+ * - Jika pengajuan sudah menyimpan snapshot atau template_surat_id tertentu, gunakan miliknya.
+ * - Jika pengajuan lama belum menyimpan template_surat_id/snapshot, gunakan versi paling awal (versi 1) agar tidak berubah saat template baru dibuat.
+ */
+function resolve_template_for_request(array $pengajuan): ?array
+{
+    if (!empty($pengajuan['konten_template_snapshot'])) {
+        return [
+            'id' => $pengajuan['template_surat_id'] ?? null,
+            'versi' => $pengajuan['template_versi'] ?? null,
+            'konten_html' => (string) $pengajuan['konten_template_snapshot'],
+        ];
+    }
+
+    if (!empty($pengajuan['template_surat_id'])) {
+        return \App\Core\Database::fetch(
+            'SELECT id, judul, konten_html, versi FROM template_surat WHERE id = :id LIMIT 1',
+            ['id' => (int) $pengajuan['template_surat_id']]
+        );
+    }
+
+    $jenisId = (int) ($pengajuan['jenis_surat_id'] ?? 0);
+    if ($jenisId < 1) {
+        return null;
+    }
+
+    return \App\Core\Database::fetch(
+        'SELECT id, judul, konten_html, versi FROM template_surat WHERE jenis_surat_id = :jenis_id ORDER BY versi ASC, id ASC LIMIT 1',
+        ['jenis_id' => $jenisId]
+    );
 }
 
 function operator_letter_report(array $interface): string

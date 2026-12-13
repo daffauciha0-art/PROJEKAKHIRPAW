@@ -70,18 +70,63 @@ function admin_family_view(array $interface, string $query): string
 {
     $kkId = filter_var(\App\Core\Request::query('id', 0), FILTER_VALIDATE_INT) ?: 0;
     $search = trim($query);
-    $families = \App\Core\Database::fetchAll("SELECT kk.id, kk.no_kk, kk.alamat, w.nama AS wilayah, p.nama AS kepala FROM kartu_keluarga kk JOIN wilayah w ON w.id=kk.wilayah_id LEFT JOIN penduduk p ON p.id=kk.kepala_penduduk_id WHERE kk.deleted_at IS NULL AND (:empty='' OR kk.no_kk LIKE :q OR p.nama LIKE :q) ORDER BY kk.no_kk LIMIT 50", ['empty'=>$search, 'q'=>'%'.str_replace(['%','_'],['\\%','\\_'],$search).'%']);
+    $backUrl = url('admin/kk' . ($search !== '' ? '?q=' . urlencode($search) : ''));
+
+    if ($kkId > 0) {
+        $family = \App\Core\Database::fetch(
+            'SELECT kk.*, w.nama AS wilayah, p.nama AS kepala
+             FROM kartu_keluarga kk
+             JOIN wilayah w ON w.id = kk.wilayah_id
+             LEFT JOIN penduduk p ON p.id = kk.kepala_penduduk_id
+             WHERE kk.id = :id AND kk.deleted_at IS NULL',
+            ['id' => $kkId]
+        );
+        if ($family) {
+            $members = \App\Core\Database::fetchAll(
+                'SELECT nik, nama, jenis_kelamin, tanggal_lahir, hubungan_keluarga, status_hidup
+                 FROM penduduk
+                 WHERE kk_id = :kk AND deleted_at IS NULL
+                 ORDER BY hubungan_keluarga, nama',
+                ['kk' => $kkId]
+            );
+            $detail = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">RINCIAN KK</span><h3>' . e((string) $family['no_kk']) . '</h3></div></div><p><b>Kepala keluarga:</b> ' . e((string) ($family['kepala'] ?? '-')) . '<br><b>Wilayah:</b> ' . e((string) $family['wilayah']) . '<br><b>Alamat:</b> ' . e((string) $family['alamat']) . '</p><div class="table-scroll"><table class="data-table"><thead><tr><th>NIK</th><th>Nama</th><th>JK</th><th>Tanggal lahir</th><th>Hubungan</th><th>Status</th></tr></thead><tbody>';
+            foreach ($members as $member) {
+                $detail .= '<tr><td>' . e((string) $member['nik']) . '</td><td>' . e((string) $member['nama']) . '</td><td>' . e((string) $member['jenis_kelamin']) . '</td><td>' . e((string) $member['tanggal_lahir']) . '</td><td>' . e(str_replace('_', ' ', (string) $member['hubungan_keluarga'])) . '</td><td>' . e((string) $member['status_hidup']) . '</td></tr>';
+            }
+            $detail .= '</tbody></table></div><div class="panel-actions" style="margin-top: 1rem;"><a class="button button--secondary" href="' . e($backUrl) . '">← Kembali</a></div></section>';
+            return $detail;
+        }
+    }
+
+    $likePattern = '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%';
+    $families = \App\Core\Database::fetchAll(
+        "SELECT kk.id, kk.no_kk, kk.alamat, w.nama AS wilayah, p.nama AS kepala
+         FROM kartu_keluarga kk
+         JOIN wilayah w ON w.id = kk.wilayah_id
+         LEFT JOIN penduduk p ON p.id = kk.kepala_penduduk_id
+         WHERE kk.deleted_at IS NULL
+           AND (:empty = '' OR kk.no_kk LIKE :q_kk OR p.nama LIKE :q_nama)
+         ORDER BY kk.no_kk
+         LIMIT 50",
+        [
+            'empty' => $search,
+            'q_kk' => $likePattern,
+            'q_nama' => $likePattern,
+        ]
+    );
     $body = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">DATA KELUARGA</span><h3>Detail Kartu Keluarga</h3></div><span class="record-count">' . count($families) . ' KK</span></div><form class="table-toolbar" method="get" action="' . e(url('admin/kk')) . '"><label class="field"><span class="sr-only">Cari KK</span><input name="q" value="' . e($query) . '" placeholder="Cari No. KK atau kepala keluarga"></label><button class="button button--secondary" type="submit">Cari</button></form>';
-    foreach ($families as $family) $body .= '<a class="interface-link" href="' . e(url('admin/kk?id='.(int)$family['id'])) . '"><span class="interface-link__id">KK</span><span><b>' . e((string) $family['no_kk']) . '</b><small>' . e((string) $family['kepala']) . ' · ' . e((string) $family['wilayah']) . '</small></span><span aria-hidden="true">→</span></a>';
-    if ($families === []) $body .= '<div class="empty-state"><b>Belum ada kartu keluarga.</b></div>';
+    foreach ($families as $family) {
+        $detailQuery = ['id' => (int) $family['id']];
+        if ($search !== '') {
+            $detailQuery['q'] = $search;
+        }
+        $body .= '<a class="interface-link" href="' . e(url('admin/kk?' . http_build_query($detailQuery))) . '"><span class="interface-link__id">KK</span><span><b>' . e((string) $family['no_kk']) . '</b><small>' . e((string) ($family['kepala'] ?? '-')) . ' · ' . e((string) $family['wilayah']) . '</small></span><span aria-hidden="true">→</span></a>';
+    }
+    if ($families === []) {
+        $body .= '<div class="empty-state"><b>Belum ada kartu keluarga.</b></div>';
+    }
     $body .= '</section>';
-    if ($kkId < 1) return $body;
-    $family = \App\Core\Database::fetch('SELECT kk.*,w.nama AS wilayah,p.nama AS kepala FROM kartu_keluarga kk JOIN wilayah w ON w.id=kk.wilayah_id LEFT JOIN penduduk p ON p.id=kk.kepala_penduduk_id WHERE kk.id=:id AND kk.deleted_at IS NULL', ['id'=>$kkId]);
-    if (!$family) return $body;
-    $members = \App\Core\Database::fetchAll('SELECT nik,nama,jenis_kelamin,tanggal_lahir,hubungan_keluarga,status_hidup FROM penduduk WHERE kk_id=:kk AND deleted_at IS NULL ORDER BY hubungan_keluarga,nama', ['kk'=>$kkId]);
-    $detail = '<section class="data-panel interface-panel"><div class="panel-heading"><div><span class="eyebrow">RINCIAN KK</span><h3>' . e((string) $family['no_kk']) . '</h3></div></div><p><b>Kepala keluarga:</b> ' . e((string) $family['kepala']) . '<br><b>Wilayah:</b> ' . e((string) $family['wilayah']) . '<br><b>Alamat:</b> ' . e((string) $family['alamat']) . '</p><div class="table-scroll"><table class="data-table"><thead><tr><th>NIK</th><th>Nama</th><th>JK</th><th>Tanggal lahir</th><th>Hubungan</th><th>Status</th></tr></thead><tbody>';
-    foreach ($members as $member) $detail .= '<tr><td>' . e((string) $member['nik']) . '</td><td>' . e((string) $member['nama']) . '</td><td>' . e((string) $member['jenis_kelamin']) . '</td><td>' . e((string) $member['tanggal_lahir']) . '</td><td>' . e(str_replace('_',' ',(string)$member['hubungan_keluarga'])) . '</td><td>' . e((string) $member['status_hidup']) . '</td></tr>';
-    return $body . $detail . '</tbody></table></div></section>';
+    return $body;
 }
 
 function admin_settings_view(array $interface): string
